@@ -45,6 +45,9 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .doc-frame .receipt{min-width:0;max-width:100%}
 .doc-frame .receipt.ticket{margin:0 auto}
 .modal-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface,#fff)}
+.fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.fee-row .btn{min-height:44px;white-space:nowrap}
+.customer-card .badge{margin-left:6px;vertical-align:middle}
 .res-note{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px dashed var(--accent);border-radius:8px;font-size:.875rem}
 .res-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .res-add{display:grid;grid-template-columns:minmax(0,1fr) 5rem auto;gap:8px;align-items:end}
@@ -944,7 +947,11 @@ tr.void td:not(:last-child){text-decoration:line-through}
             <label class="field">Envío<select name="deliveryMethodId"></select></label>
             <label class="field">Estado<select name="status"><option value="pending">Pendiente</option><option value="delivered">Entregado</option></select></label>
           </div>
-          <label class="field" id="feeOverrideWrap">Tarifa (solo admin)<input type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
+          <div class="fee-row" id="feeOverrideWrap">
+            <label class="field">Tarifa de envío<input type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
+            <button type="button" class="btn" id="saveFee">Guardar como tarifa</button>
+          </div>
+          <p class="sync-note" id="feeInfo" hidden></p>
           <div class="pair">
             <label class="field">Descuento general<select name="discType"><option value="none">Sin descuento</option><option value="pct">Porcentaje (%)</option><option value="amount">Monto ($)</option></select></label>
             <label class="field">Valor<input type="number" name="discValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
@@ -1539,6 +1546,9 @@ const normalizeDB = (data = {}) => {
       { id: 'dm_home', name: 'Residencial', fee: round2(Number(db.config.defaultDeliveryFee) || 0), active: true, isDefault: true }
     ];
   }
+  const asBool = v => v === true || /^(true|1|s[ií]|verdadero)$/i.test(String(v ?? '').trim());
+  db.config.deliveryMethods = db.config.deliveryMethods.filter(m => m && m.id).map(m => ({ ...m, name: String(m.name ?? '').trim() || 'Envío', fee: round2(Number(m.fee) || 0), active: asBool(m.active), isDefault: asBool(m.isDefault) }));
+  if (!db.config.deliveryMethods.length) db.config.deliveryMethods = [{ id: 'dm_home', name: 'Residencial', fee: round2(Number(db.config.defaultDeliveryFee) || 0), active: true, isDefault: true }];
   if (!db.config.deliveryMethods.some(m => m.isDefault && m.active)) {
     const first = db.config.deliveryMethods.find(m => m.active) ?? db.config.deliveryMethods[0];
     db.config.deliveryMethods = db.config.deliveryMethods.map(m => ({ ...m, active: m === first ? true : m.active, isDefault: m === first }));
@@ -3116,8 +3126,7 @@ const Pos = {
     const curDm = dm.value;
     dm.innerHTML = Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('');
     dm.value = Delivery.get(curDm)?.active ? curDm : Delivery.def()?.id ?? '';
-    $('#feeOverrideWrap').hidden = !can('manage_delivery');
-    $('#saleForm').elements.deliveryFeeOverride.placeholder = (Delivery.get(dm.value)?.fee ?? 0).toFixed(2);
+    Pos.feeUi();
     const pay = $('#saleForm').elements.payMethod;
     const method = pay.value;
     pay.innerHTML = DB.config.paymentMethods.map(m => `<option>${esc(m)}</option>`).join('');
@@ -3243,6 +3252,30 @@ const Pos = {
     }
     return '';
   },
+  feeUi() {
+    const f = $('#saleForm').elements;
+    const m = Delivery.get(f.deliveryMethodId.value);
+    const admin = can('manage_delivery');
+    $('#feeOverrideWrap').hidden = !admin;
+    $('#feeInfo').hidden = admin;
+    $('#feeInfo').textContent = m ? `Tarifa de ${m.name}: ${fmtMoney(m.fee)}` : 'Sin método de envío activo';
+    f.deliveryFeeOverride.placeholder = (m?.fee ?? 0).toFixed(2);
+    $('#saveFee').disabled = !m;
+  },
+  saveFee() {
+    const f = $('#saleForm').elements;
+    const m = Delivery.get(f.deliveryMethodId.value);
+    const v = f.deliveryFeeOverride.value.trim();
+    const fee = Number(v);
+    if (!m || v === '' || !(fee >= 0) || fee > 999.99) return toast('Escribe una tarifa válida', 'error');
+    if (round2(fee) === m.fee) return toast('Esa ya es la tarifa guardada');
+    if (Delivery.put(DB.config.deliveryMethods.map(x => x.id === m.id ? { ...x, fee: round2(fee) } : x), { id: m.id, type: 'update' }, `Tarifa de ${m.name}: ${fmtMoney(m.fee)} → ${fmtMoney(fee)}`)) {
+      f.deliveryFeeOverride.value = '';
+      Pos.feeUi();
+      Pos.update();
+      toast(`Tarifa de ${m.name} actualizada`);
+    }
+  },
   checkout() {
     if (!Pos.cart.length) return;
     const err = Pos.cartError();
@@ -3326,11 +3359,12 @@ const Pos = {
     const mode = c ? 'known' : id ? 'new' : 'empty';
     $('#customerBlock').dataset.mode = mode;
     $('#customerCard').hidden = mode !== 'known';
-    if (c) $('#customerCard').innerHTML = `<div><strong>${esc(c.name)}</strong> · ${esc(c.address || 'Sin dirección')}${c.notes ? `<small>${esc(c.notes)}</small>` : ''}</div>
+    if (c) $('#customerCard').innerHTML = `<div><strong>${esc(c.name)}</strong><span class="badge ok">Registrado</span><br><small>${esc(c.address || 'Sin dirección')} · ${fmtNum(DB.sales.filter(s => s.customerId === c.id && s.status !== 'voided').length)} compras</small>${c.notes ? `<small>${esc(c.notes)}</small>` : ''}</div>
       <button type="button" class="btn sm" id="editCustomer" aria-expanded="${Pos.editingCustomer}">${Pos.editingCustomer ? 'Listo' : 'Editar'}</button>`;
     $('#customerFields').hidden = mode === 'empty' || (mode === 'known' && !Pos.editingCustomer);
     $('#customerStatus').hidden = mode !== 'new';
-    $('#customerStatus').textContent = 'Cliente nuevo: escribe nombre y dirección; se guardará al facturar.';
+    $('#customerStatus').textContent = mode === 'new' ? 'Número nuevo: escribe nombre y dirección; se registrará al facturar.' : '';
+    $('#customerStatus').hidden = mode !== 'new';
   },
 
   quickPay(kind) {
@@ -3975,7 +4009,8 @@ $('#cart').addEventListener('input', e => {
 });
 $('#saleForm').addEventListener('change', e => {
   if (e.target.name === 'payMethod') Pos.syncQuick();
-  if (e.target.name === 'deliveryMethodId') e.target.form.elements.deliveryFeeOverride.placeholder = (Delivery.get(e.target.value)?.fee ?? 0).toFixed(2);
+  if (e.target.name === 'deliveryMethodId') { e.target.form.elements.deliveryFeeOverride.value = ''; Pos.feeUi(); Pos.update(); }
+  if (e.target.name === 'phonePrefix') Pos.matchPhone();
 });
 $('#saleForm').addEventListener('input', e => {
   if (e.target.name === 'phone') Pos.matchPhone();
@@ -3983,6 +4018,7 @@ $('#saleForm').addEventListener('input', e => {
   Pos.syncQuick();
 });
 $('#saleForm').addEventListener('click', e => {
+  if (e.target.id === 'saveFee') return Pos.saveFee();
   if (e.target.id === 'editCustomer') {
     Pos.editingCustomer = !Pos.editingCustomer;
     Pos.matchPhone();
