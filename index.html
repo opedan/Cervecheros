@@ -1063,7 +1063,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="pair">
         <label class="field">Monto total<input type="number" name="principal" min="0.01" step="0.01" inputmode="decimal" required></label>
         <label class="field">Prima inicial (opcional)<input type="number" name="primaInicial" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
-        <label class="field">Interés<select name="interestMode"><option value="pct">% mensual (efectivo)</option><option value="amount">Monto fijo</option></select></label>
+        <label class="field">Interés<select name="interestMode"><option value="pct">% mensual (efectivo)</option><option value="pct_period">% por cuota</option><option value="amount">Monto fijo</option></select></label>
         <label class="field">Valor del interés<input type="number" name="interestValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
         <label class="field">Número de cuotas<input type="number" name="installments" min="1" max="360" step="1" inputmode="numeric" required></label>
         <label class="field">Frecuencia<select name="frequency"><option value="monthly">Mensual</option><option value="biweekly">Quincenal</option><option value="weekly">Semanal</option></select></label>
@@ -4971,8 +4971,9 @@ const addMonths = (d, m) => {
 };
 // Tasa mensual efectiva → tasa del período de pago: (1 + r)^(12 / pagos por año) − 1
 const LOAN_PER_YEAR = { monthly: 12, biweekly: 26, weekly: 52 };
-const loanRate = (pct, freq) => {
+const loanRate = (pct, freq, mode = 'pct') => {
   const rm = Math.max(0, Number(pct) || 0) / 100;
+  if (mode === 'pct_period') return rm;
   return freq === 'monthly' || !LOAN_PER_YEAR[freq] ? rm : Math.pow(1 + rm, 12 / LOAN_PER_YEAR[freq]) - 1;
 };
 // Amortización francesa: cuota nivelada; la última cierra el saldo exacto
@@ -4993,7 +4994,7 @@ const calcLoan = i => {
   const capitalOriginal = money(principal - primaInicial);
   const n = Math.min(360, Math.max(1, Math.floor(Number(i.installments) || 1)));
   if (i.interestMode !== 'amount') {
-    const sched = frenchSchedule(capitalOriginal, loanRate(i.interestValue, i.frequency), n);
+    const sched = frenchSchedule(capitalOriginal, loanRate(i.interestValue, i.frequency, i.interestMode), n);
     const totalPactado = money(sched.reduce((t, x) => t + x.amount, 0));
     return { principal, primaInicial, capitalOriginal, interesTotal: Math.max(0, money(totalPactado - capitalOriginal)), totalPactado, installments: n, cuotaBase: sched[0]?.amount ?? 0, cuotaFinal: sched.at(-1)?.amount ?? 0 };
   }
@@ -5008,8 +5009,8 @@ const loanDue = (l, k) => l.frequency === 'weekly' ? addDays(l.firstDueDate, 7 *
 // Interés de cada cuota: francés si coincide con lo pactado; si no (monto fijo o préstamo anterior), proporcional
 const loanSplit = l => {
   const n = l.installments;
-  if (l.interestMode === 'pct') {
-    const sc = frenchSchedule(l.capitalOriginal, loanRate(l.interestValue, l.frequency), n);
+  if (l.interestMode === 'pct' || l.interestMode === 'pct_period') {
+    const sc = frenchSchedule(l.capitalOriginal, loanRate(l.interestValue, l.frequency, l.interestMode), n);
     if (Math.abs(money(sc.reduce((t, x) => t + x.amount, 0)) - l.totalPactado) < 0.05) return sc.map(x => x.interest);
   }
   const share = l.totalPactado > 0 ? l.interesTotal / l.totalPactado : 0;
@@ -5166,7 +5167,7 @@ const Loans = {
           <dl class="summary">
             <div><dt>Monto total · prima inicial</dt><dd>${fmtMoney(l.principal)} · ${fmtMoney(l.primaInicial)}</dd></div>
             <div><dt>Capital original</dt><dd>${fmtMoney(l.capitalOriginal)}</dd></div>
-            <div><dt>Interés total (${l.interestMode === 'pct' ? `${l.interestValue}% mensual` : 'monto fijo'})</dt><dd>${fmtMoney(l.interesTotal)}</dd></div>
+            <div><dt>Interés total (${l.interestMode === 'pct' ? `${l.interestValue}% mensual` : l.interestMode === 'pct_period' ? `${l.interestValue}% por cuota` : 'monto fijo'})</dt><dd>${fmtMoney(l.interesTotal)}</dd></div>
             <div class="grand"><dt>Total pactado</dt><dd>${fmtMoney(l.totalPactado)}</dd></div>
             <div><dt>${fmtNum(l.installments)} cuotas ${LOAN_FREQ[l.frequency].toLowerCase()}es</dt><dd>${fmtMoney(l.cuotaBase)}${l.cuotaFinal !== l.cuotaBase ? ` · última ${fmtMoney(l.cuotaFinal)}` : ''}</dd></div>
             <div><dt>${l.direction === 'receivable' ? 'Cobrado' : 'Pagado'}</dt><dd>${fmtMoney(l.paidTotal)}</dd></div>
@@ -5253,7 +5254,7 @@ const Loans = {
     if (nums.some(v => !Number.isFinite(v) || v < 0)) return toast('Revisa los montos: deben ser números positivos', 'error');
     if (!(nums[0] > 0)) return toast('El monto total debe ser mayor que 0', 'error');
     if (nums[1] >= nums[0]) return toast('La prima inicial debe ser menor que el monto total', 'error');
-    if (i.interestMode === 'pct' && nums[2] > 1000) return toast('El interés no puede superar 1000%', 'error');
+    if (i.interestMode !== 'amount' && nums[2] > 1000) return toast('El interés no puede superar 1000%', 'error');
     const n = Number(i.installments);
     if (!Number.isInteger(n) || n < 1 || n > 360) return toast('Las cuotas deben ser un entero entre 1 y 360', 'error');
     const c = calcLoan(i);
