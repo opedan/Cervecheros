@@ -146,6 +146,10 @@ button,a,summary,label,select,[data-tab]{touch-action:manipulation}
 .pos .card{margin:0}
 .pos>*{min-width:0}
 .card-body{display:grid;gap:14px;padding:16px;border-top:1px solid var(--line)}
+.card-body{grid-template-columns:minmax(0,1fr)}
+.card-body>*,.modal-body>*{min-width:0}
+.modal .btn{white-space:normal;overflow-wrap:anywhere;text-align:center}
+.modal :is(input,select,textarea){max-width:100%}
 .card-title{padding:14px 16px;font-size:1.05rem}
 .filters.one{grid-template-columns:minmax(0,1fr)}
 .picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:14px 16px}
@@ -750,7 +754,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <summary>Sync</summary>
       <div class="card-body">
         <label class="field">URL del Web App de Google Apps Script
-          <input type="url" name="scriptUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+          <input type="text" name="scriptUrl" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
           <small>Opcional. Vacío = solo datos locales, marcados como pendientes.</small>
         </label>
         <button type="button" class="btn" id="testSync">Probar conexión</button>
@@ -1100,6 +1104,21 @@ const normalizeWaPhone = (raw, prefix = defaultPrefix()) => {
   if (d.startsWith(p) && d.length === p.length + local) return d;
   return d.length > local && d.length <= 15 ? d : '';
 };
+// Limpia la URL pegada desde el celular: espacios, saltos, caracteres invisibles, /dev → /exec
+const cleanScriptUrl = raw => {
+  const v = String(raw ?? '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '');
+  const m = /https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+|macros)\/s\/[\w-]+\/(?:exec|dev)/i.exec(v);
+  return m ? m[0].replace(/\/dev$/i, '/exec') : v;
+};
+const syncErrorText = msg => {
+  const m = String(msg || '');
+  if (/failed to fetch|load failed|networkerror|network request failed/i.test(m)) return 'no se pudo conectar. Revisa que tengas internet, que la URL termine en /exec y que la implementación tenga acceso «Cualquier persona»';
+  if (/HTTP 40[13]/.test(m)) return 'Google negó el acceso. En Implementar → Gestionar implementaciones, el acceso debe ser «Cualquier persona»';
+  if (/HTTP 404/.test(m)) return 'la URL no existe. Copia de nuevo la URL de la implementación (termina en /exec)';
+  if (/JSON|Unexpected token|SyntaxError/i.test(m)) return 'Google respondió con una página en vez de datos: el acceso de la implementación no es «Cualquier persona» o la URL está incompleta';
+  if (/Sin respuesta/i.test(m)) return `${m}. La red está lenta; intenta de nuevo con wifi`;
+  return m;
+};
 const phoneKey = v => normalizeWaPhone(v) || normPhone(v);
 const waLink = (phone, text) => `https://wa.me/${normalizeWaPhone(phone)}?text=${encodeURIComponent(text)}`;
 const Phone = {
@@ -1379,7 +1398,7 @@ const normalizeDB = (data = {}) => {
     ...(data && typeof data === 'object' ? data : {}),
     ...Object.fromEntries(COLLECTIONS.map(k => [k, Array.isArray(data?.[k]) ? data[k] : []])),
     ...(!data?.commission_settlements && Array.isArray(data?.commissionSettlements) && { commission_settlements: data.commissionSettlements }),
-    config: { ...structuredClone(DEFAULT_CONFIG), ...data?.config },
+    config: { ...structuredClone(DEFAULT_CONFIG), ...data?.config, scriptUrl: cleanScriptUrl(data?.config?.scriptUrl) },
     meta: { ...data?.meta, schemaVersion: SCHEMA_VERSION }
   };
   db.config.businessName = String(db.config.businessName || DEFAULT_CONFIG.businessName).trim();
@@ -1613,10 +1632,10 @@ const ApiBridge = {
   async test(url) {
     const started = performance.now();
     try {
-      await this.post(url, { action: 'ping', entity: 'health', payload: {}, ...snakeRow(actor()) }, 8000);
+      await this.post(url, { action: 'ping', entity: 'health', payload: {}, ...snakeRow(actor()) }, 25000);
       return { ok: true, ms: Math.round(performance.now() - started) };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: syncErrorText(err.message) };
     }
   },
   async sync(action, entity, payload) {
@@ -1640,7 +1659,7 @@ const ApiBridge = {
       return data;
     } catch (err) {
       this.setStatus('Error');
-      return { ok: false, error: err.message };
+      return { ok: false, error: syncErrorText(err.message) };
     }
   }
 };
@@ -1709,6 +1728,7 @@ const Sync = {
             const res = await ApiBridge.batch(ops);
             confirmed = new Set(Object.keys(res.serverIds ?? {}));
           } catch (err) {
+            Sync.lastError = syncErrorText(err.message);
             ApiBridge.setStatus(navigator.onLine ? 'Error' : 'Offline');
             Sync.retry();
             break;
@@ -1829,6 +1849,7 @@ const Sync = {
       if (orphans.length) setTimeout(Sync.flush);
       return true;
     } catch (err) {
+      Sync.lastError = syncErrorText(err.message);
       ApiBridge.setStatus(navigator.onLine ? 'Error' : 'Offline');
       console.warn('Lectura del Sheet falló:', err.message);
       return false;
@@ -1841,9 +1862,11 @@ const Sync = {
     if (!DB.config.scriptUrl) return toast('Configura la URL del Sheet en Configuración → Sync', 'error');
     if (!navigator.onLine) return toast('Sin conexión: los cambios quedan pendientes en este dispositivo', 'error');
     Sync.failures = 0;
+    Sync.lastError = '';
     await Sync.flush();
     await Sync.pull();
     await Sync.flush();
+    if (Sync.lastError) return toast(`Error al sincronizar: ${Sync.lastError}`, 'error');
     toast(DB.sync_queue.length ? `${fmtNum(DB.sync_queue.length)} cambios siguen pendientes` : 'Todo sincronizado');
   }
 };
@@ -4791,7 +4814,7 @@ const Config = {
     const config = {
       ...DB.config,
       ...Config.brand(),
-      scriptUrl: f.scriptUrl.value.trim(),
+      scriptUrl: cleanScriptUrl(f.scriptUrl.value),
       defaultCommissionType: f.defaultCommissionType.value,
       commTrigger: f.commTrigger.value,
       defaultCommissionValue: Number(f.defaultCommissionValue.value),
@@ -4843,7 +4866,8 @@ const Config = {
 $('#openConfig').addEventListener('click', () => { if (!guard('edit_config')) return; Config.fill(); $('#configModal').showModal(); });
 $('#sheetTemplate').addEventListener('click', () => { if (guard('edit_config')) exportSheetTemplate(); });
 $('#testSync').addEventListener('click', async () => {
-  const url = $('#configForm').elements.scriptUrl.value.trim();
+  const field = $('#configForm').elements.scriptUrl;
+  const url = field.value = cleanScriptUrl(field.value);
   const out = $('#testResult');
   if (!url) return (out.textContent = 'Escribe la URL primero.');
   out.textContent = 'Probando…';
