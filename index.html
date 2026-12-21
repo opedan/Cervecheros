@@ -21,7 +21,7 @@ button{cursor:pointer}
 .topbar>:focus-visible{outline-color:currentColor}
 
 #orderCard{scroll-margin-top:76px}
-.com-filters{grid-template-columns:1fr 1fr}
+.com-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
 .com-filters .field:last-child{grid-column:1/-1}
 .sel-all{padding:6px 16px;border-bottom:1px solid var(--line)}
 .table .sel{display:flex;align-items:center}
@@ -35,6 +35,12 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .receipt .logo-ph{display:inline-grid;place-items:center;height:46px;min-width:46px;padding:0 8px;border-radius:8px;background:var(--primary);color:#fff;font-weight:800;white-space:nowrap}
 .receipt header img{max-width:120px;object-fit:contain}
 .receipt :is(time,.money,.code){white-space:nowrap}
+.doc-frame{overflow:auto;border:1px solid var(--line);border-radius:var(--radius);background:#fff;padding:12px;-webkit-overflow-scrolling:touch}
+.doc-frame .receipt{min-width:0;max-width:100%}
+.doc-frame .receipt.ticket{margin:0 auto}
+.modal-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface,#fff)}
+.doc-actions{display:flex;gap:8px}.doc-actions .btn{flex:1 1 0;min-width:0}.doc-actions [hidden]{display:none}
+.doc-actions .btn{white-space:normal}
 .receipt.ticket{width:72mm;font-size:9pt;gap:6px}
 .receipt.ticket header{flex-direction:column-reverse;text-align:center}
 .receipt.ticket .meta{grid-template-columns:1fr}
@@ -63,6 +69,23 @@ main{max-width:1200px;margin:0 auto;padding:20px 16px}
 .modal{width:min(95vw,560px);max-height:90dvh;overflow:auto;overscroll-behavior:contain;margin:auto;padding:0;border:0;border-radius:14px;background:var(--surface);color:var(--ink)}
 .modal::backdrop{background:rgb(8 24 20 / .6)}
 dialog:not([open]){display:none!important;pointer-events:none!important}
+/* iPhone/Safari */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px)}
+input,select,textarea{font-size:max(16px,1em)}
+input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;max-width:100%;text-align:left;background:#fff}
+input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type=date]::-webkit-calendar-picker-indicator{margin-left:auto}
+.filters>*,.dash-filters>*,.loan-filters>*,.pair>*,.field>*{min-width:0}
+.com-filters{gap:10px 12px;align-items:end}
+.com-filters .field{min-width:0}
+@media (max-width:380px){.com-filters,.com-filters.four,.pair{grid-template-columns:minmax(0,1fr)}.com-filters .field{grid-column:auto!important}}
+@media (max-width:859px){
+  .tabs button{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.6875rem;letter-spacing:-.01em}
+  .tabs button>:not(svg){overflow:hidden;text-overflow:ellipsis}
+  .wide-only{display:none}
+  main{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+  body:has(:is(input:not([type=checkbox]):not([type=radio]):not([type=color]),textarea,select):focus) :is(.tabs,.cart-bar){visibility:hidden}
+}
 dialog:not([open])::backdrop{display:none;pointer-events:none}
 .toast[hidden]{display:none!important}
 html{-webkit-tap-highlight-color:transparent}
@@ -167,7 +190,7 @@ button,a,summary,label,select,[data-tab]{touch-action:manipulation}
 .pick-ctl button{height:44px;border:1px solid var(--line);border-radius:8px;background:#f0f0ec;font-size:1.15rem;font-weight:800}
 .pick-ctl button:only-child{grid-column:1/-1;border:0;background:var(--primary);color:var(--on-primary);font-size:.95rem}
 .pick-ctl button:disabled{background:#e4e4de;color:var(--muted);cursor:not-allowed}
-@media (max-width:859px){.filters.three{grid-template-columns:1fr 1fr}.filters.three input{grid-column:1/-1}}
+@media (max-width:859px){.filters.three{grid-template-columns:repeat(2,minmax(0,1fr))}.filters.three input{grid-column:1/-1}}
 .cats{display:flex;gap:8px;padding:10px 16px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:thin}
 .cats button{flex:none;min-height:40px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font-weight:600;white-space:nowrap}
 .cats button[aria-pressed=true]{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
@@ -175,7 +198,7 @@ button,a,summary,label,select,[data-tab]{touch-action:manipulation}
 .customer-status{margin:-6px 0 0;padding:8px 12px;border-radius:8px;font-size:.875rem;font-weight:600}
 .customer-status.known{background:#dcf3e4;color:#14532d}
 .customer-status.new{background:#fdefc8;color:#6b4a00}
-.com-filters.four{grid-template-columns:1fr 1fr}
+.com-filters.four{grid-template-columns:repeat(2,minmax(0,1fr))}
 .com-filters.four .field:first-child{grid-column:1/-1}
 .reason{display:block;font-size:.8125rem;color:#6b4a00;font-weight:600}
 .voucher{display:grid;gap:14px}
@@ -271,7 +294,7 @@ button,a,summary,label,select,[data-tab]{touch-action:manipulation}
 .loan .loan-bal{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 .loan .loan-bal small{display:block;font-weight:400;color:var(--muted);text-align:right}
 .loan .card-body>.card{margin:0}
-.loan-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 16px}
+.loan-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 16px}
 .loan-filters .field:first-child{grid-column:1/-1}
 .loan,.loan>summary,.loan .card-body,.loan .summary,.loan .summary dt{min-width:0}
 .loan .card-body{overflow:hidden}
@@ -314,7 +337,7 @@ a.btn{display:grid;place-items:center;text-decoration:none}
 .logo-box{flex:none;display:grid;place-items:center;width:84px;height:84px;padding:6px;border:1px solid var(--line);border-radius:var(--radius);background:#fff;color:var(--muted);font-size:.8125rem}
 .logo-box img{width:70px;height:70px;object-fit:contain}
 .stack-form{display:grid;gap:14px}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .field input[readonly]{background:#f0f0ec;border-color:var(--line)}
 .summary{display:grid;gap:8px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius);background:#f7f7f4}
 .summary div{display:flex;justify-content:space-between;gap:12px}
@@ -323,7 +346,7 @@ a.btn{display:grid;place-items:center;text-decoration:none}
 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .toolbar{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .section-title{font-size:1rem;font-weight:700;padding:14px 16px 0}
-.dash-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 16px}
+.dash-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 16px}
 .dash-filters .field:last-child{grid-column:1/-1}
 .kpis.six .card:last-child,.kpis.kpis-four .card:last-child{grid-column:auto}
 .kpis small{display:block;color:var(--muted);font-size:.8125rem}
@@ -494,7 +517,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
   <nav class="tabs" aria-label="Módulos">
     <button type="button" class="sales-only" data-tab="mine"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>Mis ventas</button>
     <button type="button" data-tab="pos" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.5 11h10L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="16" cy="19" r="1.5"/></svg>POS</button>
-    <button type="button" class="admin-only" data-tab="catalog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg>Catálogo/Compras</button>
+    <button type="button" class="admin-only" data-tab="catalog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg>Catálogo</button>
     <button type="button" class="admin-only" data-tab="commissions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h12v10H2zM14 10h4l4 3v3h-8z"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>Comisiones</button>
     <button type="button" class="admin-only" data-tab="loans"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01"/><circle cx="12" cy="12" r="2.5"/></svg>Préstamos</button>
     <button type="button" class="admin-only" data-tab="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/></svg>Tablero</button>
@@ -1073,6 +1096,21 @@ tr.void td:not(:last-child){text-decoration:line-through}
 </dialog>
 
 <div id="receiptPrint" aria-hidden="true"></div>
+<dialog class="modal sheet" id="docPreview" aria-labelledby="docPreviewTitle">
+  <div class="modal-head">
+    <h2 id="docPreviewTitle">Vista previa</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body">
+    <div class="doc-frame" id="docPreviewBody"></div>
+    <p class="sync-note" id="docPreviewNote"></p>
+  </div>
+  <div class="modal-foot doc-actions">
+    <button type="button" class="btn" id="docPreviewPrint">Imprimir / PDF</button>
+    <button type="button" class="btn" id="docPreviewWa">WhatsApp</button>
+    <button type="button" class="btn primary" id="docPreviewShare">Guardar / compartir</button>
+  </div>
+</dialog>
 
 <div class="toast" id="toast" popover="manual" role="status"></div>
 
@@ -3377,15 +3415,47 @@ const buildSaleReceipt = saleId => {
 <body>${html}<button onclick="print()">Imprimir / Guardar PDF</button></body></html>`;
   return { folio, html, text, doc, waUrl: waLink(s.phone, text) };
 };
-const printDoc = (html, ticket = false) => {
-  $('#receiptPrint').innerHTML = ticket ? html.replace('class="receipt"', 'class="receipt ticket"') : html;
+// Navegadores que bloquean window.print(): app en pantalla de inicio de iOS, WhatsApp/Instagram/Facebook, WebView Android
+const canPrint = () => typeof window.print === 'function'
+  && !(navigator.standalone || matchMedia('(display-mode: standalone)').matches)
+  && !/FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)|GSA\//i.test(navigator.userAgent);
+const Preview = {
+  ctx: null,
+  open(ctx) {
+    Preview.ctx = ctx;
+    $('#docPreviewTitle').textContent = ctx.title;
+    $('#docPreviewBody').innerHTML = ctx.html;
+    $('#docPreviewWa').hidden = !ctx.wa;
+    $('#docPreviewPrint').hidden = !canPrint();
+    $('#docPreviewNote').textContent = canPrint() ? '' : 'Este navegador no permite imprimir. Usa «Guardar / compartir» y elige «Imprimir» o «Guardar en Archivos» desde el menú de compartir.';
+    $('#docPreview').showModal();
+  }
+};
+const printDoc = (html, ticket = false, ctx = {}) => {
+  const doc = ticket ? html.replace('class="receipt"', 'class="receipt ticket"') : html;
+  const fallback = () => Preview.open({ title: ctx.title || 'Vista previa', html: doc, ...ctx });
+  if (!canPrint()) return fallback();
+  $('#receiptPrint').innerHTML = doc;
   document.body.classList.add('print-receipt');
   document.body.classList.toggle('print-ticket', ticket);
-  print();
+  try {
+    print();
+  } catch {
+    document.body.classList.remove('print-receipt', 'print-ticket');
+    fallback();
+  }
 };
+$('#docPreviewPrint').addEventListener('click', () => {
+  const html = $('#docPreviewBody').innerHTML;
+  $('#docPreview').close();
+  printDoc(html, html.includes('receipt ticket'), Preview.ctx);
+});
+$('#docPreviewWa').addEventListener('click', () => Preview.ctx?.wa?.());
+$('#docPreviewShare').addEventListener('click', () => Preview.ctx?.share?.());
 const Receipt = {
   print(saleId, ticket = false) {
-    printDoc(buildSaleReceipt(saleId).html, ticket);
+    const r = buildSaleReceipt(saleId);
+    printDoc(r.html, ticket, { title: `Comprobante ${r.folio}`, share: () => Receipt.save(saleId), wa: () => open(r.waUrl, '_blank', 'noopener') });
   },
   save(saleId) {
     const r = buildSaleReceipt(saleId);
@@ -4430,7 +4500,8 @@ const LoanShare = {
   },
   print(id, ticket = false) {
     LoanShare.log(id, ticket ? 'ticket' : 'print');
-    printDoc(buildLoanStatement(id).html, ticket);
+    const st = buildLoanStatement(id);
+    printDoc(st.html, ticket, { title: `Estado de cuenta ${st.code}`, share: () => LoanShare.file(id), wa: () => LoanShare.whatsapp(id) });
   },
   async file(id) {
     const st = buildLoanStatement(id);
