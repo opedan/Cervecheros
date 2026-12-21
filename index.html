@@ -1063,7 +1063,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="pair">
         <label class="field">Monto total<input type="number" name="principal" min="0.01" step="0.01" inputmode="decimal" required></label>
         <label class="field">Prima inicial (opcional)<input type="number" name="primaInicial" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
-        <label class="field">Interés<select name="interestMode"><option value="pct">% sobre capital</option><option value="amount">Monto fijo</option></select></label>
+        <label class="field">Interés<select name="interestMode"><option value="pct">% mensual (efectivo)</option><option value="amount">Monto fijo</option></select></label>
         <label class="field">Valor del interés<input type="number" name="interestValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
         <label class="field">Número de cuotas<input type="number" name="installments" min="1" max="360" step="1" inputmode="numeric" required></label>
         <label class="field">Frecuencia<select name="frequency"><option value="monthly">Mensual</option><option value="biweekly">Quincenal</option><option value="weekly">Semanal</option></select></label>
@@ -4969,19 +4969,57 @@ const addMonths = (d, m) => {
   const last = new Date(Date.UTC(y, mo - 1 + m + 1, 0)).getUTCDate();
   return new Date(Date.UTC(y, mo - 1 + m, Math.min(day, last))).toISOString().slice(0, 10);
 };
+// Tasa mensual efectiva → tasa del período de pago: (1 + r)^(12 / pagos por año) − 1
+const LOAN_PER_YEAR = { monthly: 12, biweekly: 26, weekly: 52 };
+const loanRate = (pct, freq) => {
+  const rm = Math.max(0, Number(pct) || 0) / 100;
+  return freq === 'monthly' || !LOAN_PER_YEAR[freq] ? rm : Math.pow(1 + rm, 12 / LOAN_PER_YEAR[freq]) - 1;
+};
+// Amortización francesa: cuota nivelada; la última cierra el saldo exacto
+const frenchSchedule = (capital, i, n) => {
+  if (!(capital > 0)) return Array.from({ length: n }, () => ({ amount: 0, interest: 0, capital: 0 }));
+  const cuota = round2(i > 0 ? capital * i / (1 - Math.pow(1 + i, -n)) : capital / n);
+  let bal = capital;
+  return Array.from({ length: n }, (_, k) => {
+    const interest = round2(bal * i);
+    const cap = Math.max(0, k === n - 1 ? round2(bal) : round2(Math.min(bal, cuota - interest)));
+    bal = round2(bal - cap);
+    return { amount: round2(cap + interest), interest, capital: cap };
+  });
+};
 const calcLoan = i => {
   const principal = Math.max(0, money(i.principal));
   const primaInicial = Math.min(principal, Math.max(0, money(i.primaInicial)));
   const capitalOriginal = money(principal - primaInicial);
-  const interesTotal = Math.max(0, money(i.interestMode === 'amount' ? i.interestValue : capitalOriginal * money(i.interestValue) / 100));
-  const totalPactado = money(capitalOriginal + interesTotal);
   const n = Math.min(360, Math.max(1, Math.floor(Number(i.installments) || 1)));
+  if (i.interestMode !== 'amount') {
+    const sched = frenchSchedule(capitalOriginal, loanRate(i.interestValue, i.frequency), n);
+    const totalPactado = money(sched.reduce((t, x) => t + x.amount, 0));
+    return { principal, primaInicial, capitalOriginal, interesTotal: Math.max(0, money(totalPactado - capitalOriginal)), totalPactado, installments: n, cuotaBase: sched[0]?.amount ?? 0, cuotaFinal: sched.at(-1)?.amount ?? 0 };
+  }
+  const interesTotal = Math.max(0, money(i.interestValue));
+  const totalPactado = money(capitalOriginal + interesTotal);
   // Cuota base truncada a centavos: la última absorbe la diferencia y nunca queda negativa
   const cuotaBase = Math.floor(totalPactado / n * 100) / 100;
   const cuotaFinal = money(totalPactado - cuotaBase * (n - 1));
   return { principal, primaInicial, capitalOriginal, interesTotal, totalPactado, installments: n, cuotaBase, cuotaFinal };
 };
 const loanDue = (l, k) => l.frequency === 'weekly' ? addDays(l.firstDueDate, 7 * k) : l.frequency === 'biweekly' ? addDays(l.firstDueDate, 14 * k) : addMonths(l.firstDueDate, k);
+// Interés de cada cuota: francés si coincide con lo pactado; si no (monto fijo o préstamo anterior), proporcional
+const loanSplit = l => {
+  const n = l.installments;
+  if (l.interestMode === 'pct') {
+    const sc = frenchSchedule(l.capitalOriginal, loanRate(l.interestValue, l.frequency), n);
+    if (Math.abs(money(sc.reduce((t, x) => t + x.amount, 0)) - l.totalPactado) < 0.05) return sc.map(x => x.interest);
+  }
+  const share = l.totalPactado > 0 ? l.interesTotal / l.totalPactado : 0;
+  let acc = 0;
+  return Array.from({ length: n }, (_, k) => {
+    const v = k === n - 1 ? Math.max(0, money(l.interesTotal - acc)) : money((k === n - 1 ? l.cuotaFinal : l.cuotaBase) * share);
+    acc = money(acc + v);
+    return v;
+  });
+};
 const loanPays = id => DB.loan_payments.filter(p => p.refId === id).sort((a, b) => a.paidAt.localeCompare(b.paidAt) || a.createdAt.localeCompare(b.createdAt));
 const loanStats = l => {
   const pays = loanPays(l.id);
@@ -4989,13 +5027,15 @@ const loanStats = l => {
   const balance = Math.max(0, money(l.totalPactado - paid));
   let left = paid;
   const now = today();
+  const split = loanSplit(l);
   const rows = Array.from({ length: l.installments }, (_, k) => {
     const amount = k === l.installments - 1 ? l.cuotaFinal : l.cuotaBase;
+    const interest = Math.min(amount, split[k] ?? 0);
     const cover = money(Math.min(amount, Math.max(0, left)));
     left = money(left - cover);
     const pending = money(amount - cover);
     const due = loanDue(l, k);
-    return { n: k + 1, due, amount, paid: cover, pending, state: pending <= 0 ? 'Pagada' : due < now ? 'Vencida' : cover > 0 ? 'Parcial' : 'Pendiente' };
+    return { n: k + 1, due, amount, interest, capital: money(amount - interest), paid: cover, pending, state: pending <= 0 ? 'Pagada' : due < now ? 'Vencida' : cover > 0 ? 'Parcial' : 'Pendiente' };
   });
   const next = rows.find(r => r.pending > 0);
   const overdue = money(rows.filter(r => r.pending > 0 && r.due < now).reduce((t, r) => t + r.pending, 0));
@@ -5126,7 +5166,7 @@ const Loans = {
           <dl class="summary">
             <div><dt>Monto total · prima inicial</dt><dd>${fmtMoney(l.principal)} · ${fmtMoney(l.primaInicial)}</dd></div>
             <div><dt>Capital original</dt><dd>${fmtMoney(l.capitalOriginal)}</dd></div>
-            <div><dt>Interés total (${l.interestMode === 'pct' ? `${l.interestValue}%` : 'monto fijo'})</dt><dd>${fmtMoney(l.interesTotal)}</dd></div>
+            <div><dt>Interés total (${l.interestMode === 'pct' ? `${l.interestValue}% mensual` : 'monto fijo'})</dt><dd>${fmtMoney(l.interesTotal)}</dd></div>
             <div class="grand"><dt>Total pactado</dt><dd>${fmtMoney(l.totalPactado)}</dd></div>
             <div><dt>${fmtNum(l.installments)} cuotas ${LOAN_FREQ[l.frequency].toLowerCase()}es</dt><dd>${fmtMoney(l.cuotaBase)}${l.cuotaFinal !== l.cuotaBase ? ` · última ${fmtMoney(l.cuotaFinal)}` : ''}</dd></div>
             <div><dt>${l.direction === 'receivable' ? 'Cobrado' : 'Pagado'}</dt><dd>${fmtMoney(l.paidTotal)}</dd></div>
@@ -5149,8 +5189,8 @@ const Loans = {
           <details class="card history">
             <summary>Cronograma <span class="badge">${fmtNum(st.rows.length)}</span></summary>
             <div class="table-wrap"><table class="table compact">
-              <thead><tr><th class="num">#</th><th>Vence</th><th class="num">Cuota</th><th class="num">Abonado</th><th class="num">Pendiente</th><th>Estado</th></tr></thead>
-              <tbody>${st.rows.map(r => `<tr><td class="num">${r.n}</td><td class="date">${fmtDate(r.due)}</td><td class="num">${fmtMoney(r.amount)}</td><td class="num">${fmtMoney(r.paid)}</td><td class="num">${fmtMoney(r.pending)}</td>
+              <thead><tr><th class="num">#</th><th>Vence</th><th class="num">Cuota</th><th class="num">Capital</th><th class="num">Interés</th><th class="num">Abonado</th><th class="num">Pendiente</th><th>Estado</th></tr></thead>
+              <tbody>${st.rows.map(r => `<tr><td class="num">${r.n}</td><td class="date">${fmtDate(r.due)}</td><td class="num">${fmtMoney(r.amount)}</td><td class="num">${fmtMoney(r.capital)}</td><td class="num">${fmtMoney(r.interest)}</td><td class="num">${fmtMoney(r.paid)}</td><td class="num">${fmtMoney(r.pending)}</td>
                 <td><span class="badge ${r.state === 'Pagada' ? 'ok' : r.state === 'Vencida' ? 'bad' : r.state === 'Parcial' ? 'warn' : ''}">${r.state}</span></td></tr>`).join('')}</tbody>
             </table></div>
           </details>
