@@ -35,10 +35,27 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .receipt .logo-ph{display:inline-grid;place-items:center;height:46px;min-width:46px;padding:0 8px;border-radius:8px;background:var(--primary);color:#fff;font-weight:800;white-space:nowrap}
 .receipt header img{max-width:120px;object-fit:contain}
 .receipt :is(time,.money,.code){white-space:nowrap}
-.doc-frame{overflow:auto;border:1px solid var(--line);border-radius:var(--radius);background:#fff;padding:12px;-webkit-overflow-scrolling:touch}
+.modal.sheet>.modal-body{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+#docPreview>.modal-body{display:block}
+#docPreview .sync-note{margin-top:12px}
+#docPreview .modal-foot{flex:none;position:sticky;bottom:0;z-index:1}
+#docPreview .modal-foot .btn{min-height:44px}
+#docPreview[open]{max-height:90dvh}
+.doc-frame{overflow-x:auto;overflow-y:visible;border:1px solid var(--line);border-radius:var(--radius);background:#fff;padding:12px;-webkit-overflow-scrolling:touch}
 .doc-frame .receipt{min-width:0;max-width:100%}
 .doc-frame .receipt.ticket{margin:0 auto}
 .modal-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface,#fff)}
+.res-note{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px dashed var(--accent);border-radius:8px;font-size:.875rem}
+.res-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.res-add{display:grid;grid-template-columns:minmax(0,1fr) 5rem auto;gap:8px;align-items:end}
+.res-line{display:grid;grid-template-columns:minmax(0,1fr) 4.5rem auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.res-line input{min-height:40px}
+.res-card{padding:12px;border:1px solid var(--line);border-radius:10px;display:grid;gap:6px}
+.res-card+.res-card{margin-top:10px}
+.res-card header{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.res-card .acts{display:flex;flex-wrap:wrap;gap:6px}
+.res-card .acts .btn{flex:1 1 auto;min-height:44px}
+.res-card :is(.nw,b){white-space:nowrap}
 .doc-actions{display:flex;gap:8px}.doc-actions .btn{flex:1 1 0;min-width:0}.doc-actions [hidden]{display:none}
 .doc-actions .btn{white-space:normal}
 .receipt.ticket{width:72mm;font-size:9pt;gap:6px}
@@ -530,7 +547,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
 
 <main>
   <div class="print-head" id="printHead"><div><h1 id="printTitle"></h1><small id="printSub"></small></div><img id="printLogo" alt="" hidden></div>
-  <section class="view" id="view-pos"><h1>POS</h1>
+  <section class="view" id="view-pos"><div class="page-head"><h1>POS</h1><button type="button" class="btn" id="openRes">Reservas</button></div>
     <div class="pos">
       <div class="card">
         <div class="filters one"><input type="search" id="posSearch" placeholder="Nombre o SKU" aria-label="Buscar producto para vender"></div>
@@ -928,6 +945,13 @@ tr.void td:not(:last-child){text-decoration:line-through}
             <label class="field">Estado<select name="status"><option value="pending">Pendiente</option><option value="delivered">Entregado</option></select></label>
           </div>
           <label class="field" id="feeOverrideWrap">Tarifa (solo admin)<input type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
+          <div class="pair">
+            <label class="field">Descuento general<select name="discType"><option value="none">Sin descuento</option><option value="pct">Porcentaje (%)</option><option value="amount">Monto ($)</option></select></label>
+            <label class="field">Valor<input type="number" name="discValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
+          </div>
+          <p class="sync-note">No se acumula: aplica solo a productos sin promo ni descuento propio.</p>
+          <label class="field">Descuento adicional en cascada (%)<input type="number" name="cascadePct" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0"><small>Se aplica sobre el total ya calculado (con promos y descuentos). No incluye el envío.</small></label>
+          <div class="res-note" id="resNote" hidden></div>
           <div class="quick-pay" id="quickPay" role="group" aria-label="Cobro rápido">
             <button type="button" data-quick="cash">Efectivo exacto</button>
             <button type="button" data-quick="transfer" lang="es">Transferencia</button>
@@ -996,6 +1020,52 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div class="sheet-foot">
       <dl class="summary" id="loanPreview"></dl>
       <button class="btn primary" id="loanSubmit">Guardar préstamo</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal sheet" id="resModal" aria-labelledby="resTitle">
+  <div class="modal-head">
+    <h2 id="resTitle">Reservas</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body">
+    <div class="filters res-filters">
+      <select id="resStatus" aria-label="Estado"><option value="open">Abiertas</option><option value="converted">Convertidas</option><option value="cancelled">Canceladas</option><option value="">Todas</option></select>
+      <button type="button" class="btn primary" id="resNew">Nueva reserva</button>
+    </div>
+    <div id="resList"></div>
+  </div>
+</dialog>
+
+<dialog class="modal sheet" id="resFormModal" aria-labelledby="resFormTitle">
+  <div class="modal-head">
+    <h2 id="resFormTitle">Nueva reserva</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <form class="sheet-form" id="resForm" novalidate>
+    <div class="sheet-body">
+      <div class="pair">
+        <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" list="customerPhones" inputmode="tel" maxlength="20" autocomplete="off"></span></label>
+        <label class="field">Cliente<input name="name" maxlength="60" autocomplete="off"></label>
+      </div>
+      <label class="field">Dirección<input name="address" maxlength="160" autocomplete="off"></label>
+      <label class="field">Fecha de entrega<input type="date" name="deliveryDate"></label>
+      <div class="res-add">
+        <label class="field">Producto<select name="pick"></select></label>
+        <label class="field">Cant.<input type="number" name="pickQty" min="1" step="1" value="1" inputmode="numeric"></label>
+        <button type="button" class="btn" id="resAddLine">Agregar</button>
+      </div>
+      <div id="resLines"></div>
+      <div class="pair">
+        <label class="field">Adelanto<input type="number" name="deposit" min="0" step="0.01" inputmode="decimal" value="0"></label>
+        <label class="field">Método<select name="depositMethod"></select></label>
+      </div>
+      <label class="field">Nota<input name="notes" maxlength="200" autocomplete="off"></label>
+    </div>
+    <div class="sheet-foot">
+      <dl class="summary" id="resPreview"></dl>
+      <button class="btn primary" id="resSubmit">Guardar reserva</button>
     </div>
   </form>
 </dialog>
@@ -1302,7 +1372,7 @@ if (!HAS_POPOVER && $('#toast')) $('#toast').hidden = true;
 /* ===== Estado ===== */
 const STORAGE_KEY = 'cervecheros_db';
 const SCHEMA_VERSION = 14;
-const COLLECTIONS = ['products', 'purchases', 'customers', 'sales', 'payments', 'commission_settlements', 'promotions', 'sale_items', 'audit_log', 'stock_adjustments', 'sync_queue', 'users', 'loans', 'loan_payments'];
+const COLLECTIONS = ['products', 'purchases', 'customers', 'sales', 'payments', 'commission_settlements', 'promotions', 'sale_items', 'audit_log', 'stock_adjustments', 'sync_queue', 'users', 'loans', 'loan_payments', 'reservations'];
 
 const SHEET_SCHEMA = Object.freeze({
   config: ['key', 'value'],
@@ -1312,6 +1382,7 @@ const SHEET_SCHEMA = Object.freeze({
   promotions: ['id', 'productId', 'type', 'minUnits', 'value', 'active', 'startDate', 'endDate'],
   delivery_methods: ['id', 'name', 'fee', 'active', 'isDefault'],
   loans: ['id', 'code', 'direction', 'counterparty', 'phone', 'startDate', 'firstDueDate', 'frequency', 'installments', 'principal', 'primaInicial', 'capitalOriginal', 'interestMode', 'interestValue', 'interesTotal', 'totalPactado', 'cuotaBase', 'cuotaFinal', 'paidTotal', 'balance', 'status', 'settledAt', 'voidedAt', 'voidReason', 'note', 'createdAt', 'updatedAt', 'clientTxId', 'syncStatus', 'operatorUserId', 'operatorName'],
+  reservations: ['id', 'code', 'devicePrefix', 'customerId', 'customerName', 'phone', 'address', 'deliveryDate', 'items', 'estTotal', 'deposit', 'depositMethod', 'status', 'saleId', 'notes', 'createdAt', 'updatedAt', 'clientTxId', 'syncStatus', 'operatorUserId', 'operatorName'],
   loan_payments: ['id', 'refId', 'paidAt', 'amount', 'walletRef', 'reference', 'note', 'createdAt', 'updatedAt', 'clientTxId', 'operatorUserId', 'operatorName'],
   customers: ['id', 'name', 'phone', 'address', 'notes', 'updatedAt'],
   sales: ['id', 'date', 'customerId', 'customerName', 'phone', 'address', 'subtotal', 'promoDiscAmount', 'manualDiscAmount', 'deliveryFee', 'commissionType', 'commissionValue', 'commissionAmount', 'total', 'paidTotal', 'balanceDue', 'status', 'commissionSettled', 'voidedAt', 'voidReason', 'commissionRuleSnapshot', 'clientTxId', 'syncStatus', 'deliveredAt', 'deliveryMethodId', 'deliveryNameAtSale', 'deliveryFeeAtSale', 'actorRole', 'actorLabel', 'netBase', 'operatorUserId', 'operatorName', 'cashReceived', 'changeDue', 'folio', 'devicePrefix'],
@@ -1756,15 +1827,21 @@ const Sync = {
     Sync.busy = true;
     Chip.render();
     try {
-      while (DB.sync_queue.length) {
-        const chunk = DB.sync_queue.slice(0, 10).map(e => ({ e, payload: Sync.resolve(e) }));
+      while (DB.sync_queue.some(e => !e.parked)) {
+        const chunk = DB.sync_queue.filter(e => !e.parked).slice(0, 10).map(e => ({ e, payload: Sync.resolve(e) }));
         const gone = new Set(chunk.filter(c => c.payload === undefined).map(c => c.e.clientTxId));
         const ops = chunk.filter(c => c.payload !== undefined).map(c => ApiBridge.wire(c.e, c.payload));
         let confirmed = new Set();
+        let parked = 0;
         if (ops.length) {
           try {
             const res = await ApiBridge.batch(ops);
             confirmed = new Set(Object.keys(res.serverIds ?? {}));
+            (res.errors ?? []).forEach(msg => {
+              const m = /^([^:]+):.*no permitid/i.exec(String(msg));
+              const e = m && chunk.find(c => c.e.clientTxId === m[1])?.e;
+              if (e && Sync.OPTIONAL.includes(e.entity)) { e.parked = true; parked++; }
+            });
           } catch (err) {
             Sync.lastError = syncErrorText(err.message);
             ApiBridge.setStatus(navigator.onLine ? 'Error' : 'Offline');
@@ -1773,6 +1850,7 @@ const Sync = {
           }
         }
         const done = chunk.filter(c => gone.has(c.e.clientTxId) || confirmed.has(c.e.clientTxId)).map(c => c.e);
+        if (!done.length && parked) { saveState(); continue; }
         if (!done.length) {
           ApiBridge.setStatus('Error');
           Sync.retry();
@@ -1789,14 +1867,16 @@ const Sync = {
         store(LS, 'cervecheros_last_push', Sync.lastPush);
         saveState();
       }
-      if (!DB.sync_queue.length) ApiBridge.setStatus('Sincronizado');
+      if (!DB.sync_queue.some(e => !e.parked)) ApiBridge.setStatus('Sincronizado');
     } finally {
       Sync.busy = false;
       Chip.render();
     }
   },
   quarantine: (() => { try { return JSON.parse(read(LS, 'cervecheros_quarantine')) ?? []; } catch { return []; } })(),
-  PULL_TABLES: ['users', 'delivery_methods', 'products', 'customers', 'sales', 'sale_items', 'commission_settlements', 'stock_adjustments', 'loans', 'loan_payments', 'audit_log', 'purchases', 'payments', 'promotions'],
+  OPTIONAL: ['reservations'],
+  unpark() { DB.sync_queue.forEach(e => { delete e.parked; }); },
+  PULL_TABLES: ['users', 'delivery_methods', 'products', 'customers', 'sales', 'sale_items', 'commission_settlements', 'stock_adjustments', 'loans', 'loan_payments', 'reservations', 'audit_log', 'purchases', 'payments', 'promotions'],
   // Lectura multi-dispositivo: fusiona sin pisar lo que sigue en pending_sync
   async pull() {
     if (!DB.config.scriptUrl || !navigator.onLine || Sync.pulling) return false;
@@ -1826,12 +1906,14 @@ const Sync = {
       if (!tables.config?.length && !pending.has('config:config')) orphans.push(['save', 'config', 'config']);
       if (!tables.delivery_methods?.length) next.config.deliveryMethods.forEach(m => orphans.push(['save', 'delivery_methods', m.id]));
       if (Array.isArray(tables.config) && !pending.has('config:config')) {
-        tables.config.forEach(({ key, value }) => {
-          if (!key) return;
+        const pairs = tables.config.flatMap(row => ('key' in row ? [[row.key, row.value]] : Object.entries(row)));
+        pairs.forEach(([key, value]) => {
+          if (!key || key === 'value' || key === 'key') return;
           let v = value;
           if (typeof v === 'string' && /^[[{]/.test(v)) try { v = JSON.parse(v); } catch {}
-          next.config[toCamel(key)] = v;
+          next.config[toCamel(String(key).trim())] = v;
         });
+        next.config.brandLogoRef = String(next.config.brandLogoRef ?? '').trim();
       }
       if (Array.isArray(tables.delivery_methods) && tables.delivery_methods.length && !pending.has('config:config')) {
         const remote = tables.delivery_methods.map(camelRow);
@@ -1839,7 +1921,7 @@ const Sync = {
         remote.forEach(m => { if (!pending.has(`delivery_methods:${m.id}`)) local.set(m.id, { ...local.get(m.id), ...m, fee: money(m.fee) }); });
         next.config.deliveryMethods = [...local.values()];
       }
-      Sync.PULL_TABLES.filter(t => t !== 'delivery_methods').forEach(t => {
+      Sync.PULL_TABLES.filter(t => t !== 'delivery_methods' && (t !== 'reservations' || Array.isArray(tables[t]))).forEach(t => {
         const remote = (Array.isArray(tables[t]) ? tables[t] : []).map(camelRow).filter(x => x.id);
         const byId = new Map(next[t].map(x => [x.id, x]));
         const seen = new Set();
@@ -1901,6 +1983,7 @@ const Sync = {
     if (!navigator.onLine) return toast('Sin conexión: los cambios quedan pendientes en este dispositivo', 'error');
     Sync.failures = 0;
     Sync.lastError = '';
+    Sync.unpark();
     await Sync.flush();
     await Sync.pull();
     await Sync.flush();
@@ -1915,13 +1998,14 @@ const Chip = {
   render() {
     const el = $('#syncStatus');
     if (!el) return;
-    const pending = DB.sync_queue?.length ?? 0;
+    const pending = DB.sync_queue?.filter(e => !e.parked).length ?? 0;
+    const parked = (DB.sync_queue?.length ?? 0) - pending;
     const online = navigator.onLine;
     const state = !DB.config.scriptUrl ? 'Local' : !online ? 'Offline' : ApiBridge.state === 'Error' ? 'Error' : pending ? 'Pendiente' : 'Sincronizado';
     el.dataset.state = state;
     const label = !DB.config.scriptUrl ? 'Local' : online ? 'Online' : 'Offline';
     el.innerHTML = `${label}${pending ? ` · ${fmtNum(pending)}` : ''}${Sync.busy || Sync.pulling ? ' …' : ''} <small>↑${hhmm(Sync.lastPush)} ↓${hhmm(Sync.lastPull)}</small>`;
-    el.title = `${state}. ${pending} cambios pendientes. Última subida ${hhmm(Sync.lastPush)}, última lectura ${hhmm(Sync.lastPull)}. Toca para sincronizar ahora.`;
+    el.title = `${state}. ${pending} cambios pendientes. Última subida ${hhmm(Sync.lastPush)}, última lectura ${hhmm(Sync.lastPull)}. ${parked ? ` ${parked} reservas guardadas solo en este dispositivo (el Sheet aún no tiene la hoja de reservas).` : ''} Toca para sincronizar ahora.`;
   }
 };
 const Backup = {
@@ -1972,6 +2056,7 @@ const MODULES = {
   dashboard: () => { if (!$('#view-dashboard').hidden) Dashboard.render(); },
   mine: () => { if (!$('#view-mine').hidden) Mine.render(); },
   loans: () => { if (!$('#view-loans').hidden) Loans.render(); },
+  reservations: () => { if ($('#resModal').open) Reservas.render(); },
   config: () => { if ($('#configModal').open) { Delivery.render(); Users.render(); Config.renderAudit(); } }
 };
 const ALL_MODULES = Object.keys(MODULES);
@@ -2360,7 +2445,9 @@ const Brand = {
     $('meta[name=theme-color]').content = primaryColor;
     const img = $('#brandLogo');
     img.referrerPolicy = $('#printLogo').referrerPolicy = 'no-referrer';
-    img.onerror = $('#printLogo').onerror = e => { e.target.hidden = true; };
+    const alt = driveAltUrl(cfg.brandLogoRef);
+    img.dataset.alt = $('#printLogo').dataset.alt = alt;
+    img.onerror = $('#printLogo').onerror = e => { const t = e.target; if (t.dataset.alt) { t.src = t.dataset.alt; t.dataset.alt = ''; } else t.hidden = true; };
     img.hidden = !brandLogo;
     if (brandLogo) img.src = brandLogo;
   },
@@ -2451,12 +2538,16 @@ const findCustomer = phone => {
   return normPhone(phone).length >= 7 ? DB.customers.find(c => phoneKey(c.phone) === key) ?? null : null;
 };
 const ADJUST_TYPES = { shrinkage: 'Merma', breakage: 'Rotura', count_diff: 'Diferencia de conteo' };
+const driveId = v => /(?:drive|docs)\.google\.com\/(?:.*?\/d\/|.*?[?&]id=)([\w-]{20,})/.exec(v)?.[1] ?? /googleusercontent\.com\/d\/([\w-]{20,})/.exec(v)?.[1] ?? (/^[\w-]{25,}$/.test(v) ? v : '');
+const driveAltUrl = ref => { const id = driveId(String(ref ?? '').trim()); return id ? `https://drive.google.com/uc?export=view&id=${id}` : ''; };
+// onerror: prueba la URL alterna una vez y luego reemplaza por el respaldo (iniciales / categoría)
+const IMG_FALLBACK = `if(this.dataset.alt){this.src=this.dataset.alt;this.dataset.alt=''}else{this.outerHTML=this.dataset.fallback||''}`;
 const normalizeDriveImageUrl = ref => {
   const v = String(ref ?? '').trim();
   if (!v) return '';
   if (/^data:image\//.test(v)) return v;
-  const id = /(?:drive|docs)\.google\.com\/(?:.*?\/d\/|.*?[?&]id=)([\w-]{20,})/.exec(v)?.[1] ?? /googleusercontent\.com\/d\/([\w-]{20,})/.exec(v)?.[1] ?? (/^[\w-]{25,}$/.test(v) ? v : '');
-  if (id) return `https://drive.google.com/thumbnail?id=${id}&sz=w400`;
+  const id = driveId(v);
+  if (id) return `https://lh3.googleusercontent.com/d/${id}=w400`;
   try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
 };
 const normalizeImageUrl = normalizeDriveImageUrl;
@@ -2465,7 +2556,7 @@ const logoSrc = (cfg = DB.config) => normalizeDriveImageUrl(cfg.brandLogoRef) ||
 const logoImg = (cfg = DB.config) => {
   const ph = `<span class="logo-ph">${esc(brandInitials(cfg.businessName))}</span>`;
   const src = logoSrc(cfg);
-  return src && (navigator.onLine || src.startsWith('data:')) ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer" data-fallback="${esc(ph)}" onerror="this.outerHTML=this.dataset.fallback">` : ph;
+  return src && (navigator.onLine || src.startsWith('data:')) ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer" data-alt="${esc(driveAltUrl(cfg.brandLogoRef))}" data-fallback="${esc(ph)}" onerror="${IMG_FALLBACK}">` : ph;
 };
 const catFallback = (category, name) => {
   const c = String(category || 'General');
@@ -2474,7 +2565,7 @@ const catFallback = (category, name) => {
 };
 const thumb = p => {
   const src = navigator.onLine || String(p.photoUrl).startsWith('data:') ? normalizeImageUrl(p.photoUrl) : '';
-  return src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback="${esc(catFallback(p.category, p.name))}">` : catFallback(p.category, p.name);
+  return src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-alt="${esc(driveAltUrl(p.photoUrl))}" data-fallback="${esc(catFallback(p.category, p.name))}">` : catFallback(p.category, p.name);
 };
 const emptyState = (title, text, action = '') => `<div class="empty"><strong>${title}</strong>${text}${action}</div>`;
 
@@ -2831,7 +2922,9 @@ $('#productForm').elements.category.addEventListener('input', () => Catalog.prev
 $('#purchaseForm').addEventListener('input', Catalog.previewPurchase);
 $('#purchaseForm').addEventListener('submit', Catalog.savePurchase);
 document.addEventListener('error', e => {
-  if (e.target.dataset?.fallback) e.target.outerHTML = e.target.dataset.fallback;
+  if (e.target.onerror) return;
+  const d = e.target.dataset;
+  if (d?.alt) { e.target.src = d.alt; d.alt = ''; } else if (d?.fallback) e.target.outerHTML = d.fallback;
 }, true);
 
 /* ===== Promociones ===== */
@@ -2968,9 +3061,42 @@ const Pos = {
     return { product, promo, gross, promoDiscAmount, manualDiscAmount, net, belowCost: qty > 0 && net / qty < product.avgCostUnit - 1e-9 };
   },
 
+  // Descuento general (% o $): solo en líneas sin promo ni descuento propio; se guarda como desc. manual de cada línea
+  lines() {
+    const f = $('#saleForm').elements;
+    const lines = Pos.cart.map(l => ({ ...Pos.price(l), discType: l.manualDiscType, discValue: Number(l.manualDiscValue) || 0 }));
+    const type = f.discType?.value || 'none';
+    const v = Number(f.discValue?.value) || 0;
+    if (type !== 'none' && v > 0) Pos.general(lines, type, v);
+    // Cascada: % extra sobre el neto de cada línea (promos y descuentos previos se conservan)
+    const p = Math.min(100, Number(f.cascadePct?.value) || 0);
+    if (p > 0) lines.forEach((c, i) => {
+      if (!(c.net > 0)) return;
+      const d = round2(c.net * p / 100);
+      Object.assign(c, { manualDiscAmount: round2(c.manualDiscAmount + d), net: round2(c.net - d), discType: 'amount', discValue: round2(c.manualDiscAmount + d) });
+      c.belowCost = c.net / Pos.cart[i].qty < c.product.avgCostUnit - 1e-9;
+    });
+    return lines;
+  },
+  general(lines, type, v) {
+    const elig = lines.filter(c => !c.promoDiscAmount && !c.manualDiscAmount && c.net > 0);
+    const base = round2(elig.reduce((t, c) => t + c.net, 0));
+    if (!base) return;
+    const target = type === 'pct' ? null : Math.min(round2(v), base);
+    let left = target;
+    elig.forEach((c, i) => {
+      const d = type === 'pct' ? round2(c.net * Math.min(v, 100) / 100) : i === elig.length - 1 ? left : round2(target * c.net / base);
+      if (type !== 'pct') left = round2(left - d);
+      Object.assign(c, { manualDiscAmount: d, net: round2(c.net - d), discType: type, discValue: type === 'pct' ? Math.min(v, 100) : d });
+      c.belowCost = c.net / Pos.cart[lines.indexOf(c)].qty < c.product.avgCostUnit - 1e-9;
+    });
+  },
+  deposit: () => (Pos.res ? Math.min(Pos.res.deposit, Pos.totals().total) : 0),
+  toCollect: () => round2(Math.max(0, Pos.totals().total - Pos.deposit())),
+
   totals() {
     const f = $('#saleForm').elements;
-    const lines = Pos.cart.map(Pos.price);
+    const lines = Pos.lines();
     const sum = k => round2(lines.reduce((t, l) => t + l[k], 0));
     const [subtotal, promoDiscAmount, manualDiscAmount, net] = ['gross', 'promoDiscAmount', 'manualDiscAmount', 'net'].map(sum);
     const method = Delivery.get(f.deliveryMethodId.value) ?? Delivery.def();
@@ -2985,6 +3111,7 @@ const Pos = {
 
   render() {
     Pos.cart = Pos.cart.filter(l => Pos.product(l.productId)?.active);
+    if (!Pos.cart.length) Pos.res = null;
     const dm = $('#saleForm').elements.deliveryMethodId;
     const curDm = dm.value;
     dm.innerHTML = Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('');
@@ -3090,7 +3217,10 @@ const Pos = {
     const rows = Sales.totalRows(t);
     $('#saleTotals').innerHTML = rows;
     $('#saleTotals').hidden = !Pos.cart.length;
-    $('#checkoutTotals').innerHTML = rows;
+    const dep = Pos.deposit();
+    $('#checkoutTotals').innerHTML = rows + (dep ? `<div><dt>Adelanto ${esc(Pos.res.code)}</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>A cobrar</dt><dd>${fmtMoney(Pos.toCollect())}</dd></div>` : '');
+    $('#resNote').hidden = !Pos.res;
+    if (Pos.res) $('#resNote').innerHTML = `<span>Reserva <b class="nw">${esc(Pos.res.code)}</b> · adelanto <b class="nw">${fmtMoney(Pos.res.deposit)}</b></span><button type="button" class="btn" data-unres>Quitar</button>`;
     $('#saleForm').elements.payAmount.max = t.total;
     const units = Pos.cart.reduce((n, l) => n + l.qty, 0);
     $('#checkoutBtn').disabled = !Pos.cart.length;
@@ -3205,7 +3335,7 @@ const Pos = {
 
   quickPay(kind) {
     const f = $('#saleForm').elements;
-    const total = Pos.totals().total;
+    const total = Pos.toCollect();
     const pick = re => DB.config.paymentMethods.find(m => re.test(norm(m)));
     if (kind === 'credit') f.payAmount.value = '';
     else {
@@ -3218,7 +3348,7 @@ const Pos = {
   isCash: () => /efectivo|cash/.test(norm($('#saleForm').elements.payMethod.value)),
   amountDueNow() {
     const f = $('#saleForm').elements;
-    const total = Pos.totals().total;
+    const total = Pos.toCollect();
     return f.payAmount.value.trim() !== '' ? Math.min(total, round2(Number(f.payAmount.value) || 0)) : total;
   },
   cash() {
@@ -3244,7 +3374,7 @@ const Pos = {
   syncQuick() {
     Pos.syncCash();
     const f = $('#saleForm').elements;
-    const total = Pos.totals().total;
+    const total = Pos.toCollect();
     const amount = Number(f.payAmount.value) || 0;
     const exact = Math.abs(amount - total) < .005;
     const method = norm(f.payMethod.value);
@@ -3276,6 +3406,16 @@ const Pos = {
     if (fee !== '' && !(Number(fee) >= 0 && Number(fee) <= 999.99)) return toast('Tarifa de envío inválida', 'error');
     const pay = f.payAmount.value.trim();
     if (pay !== '' && !(Number(pay) >= 0)) return toast('Monto pagado inválido', 'error');
+    const dv = Number(f.discValue.value);
+    if (f.discType.value !== 'none' && (f.discValue.value.trim() === '' || !(dv >= 0) || (f.discType.value === 'pct' && dv > 100))) {
+      f.discValue.focus();
+      return toast('Descuento general inválido', 'error');
+    }
+    const cp = f.cascadePct.value.trim();
+    if (cp !== '' && !(Number(cp) >= 0 && Number(cp) <= 100)) {
+      f.cascadePct.focus();
+      return toast('Descuento en cascada inválido', 'error');
+    }
     const cash = Pos.cash();
     if (cash.active && f.cashReceived.value.trim() !== '' && !(Number(f.cashReceived.value) >= 0)) return toast('Efectivo recibido inválido', 'error');
     if (cash.short) {
@@ -3306,7 +3446,9 @@ const Pos = {
       updatedAt: new Date().toISOString()
     };
     const totals = Pos.totals();
-    const paidTotal = Math.min(totals.total, round2(Number(f.payAmount.value) || 0));
+    const res = Pos.res && DB.reservations.find(x => x.id === Pos.res.id && x.status === 'open') ? Pos.res : null;
+    const deposit = res ? Math.min(res.deposit, totals.total) : 0;
+    const paidTotal = Math.min(totals.total, round2(deposit + Math.min(round2(totals.total - deposit), round2(Number(f.payAmount.value) || 0))));
     const balanceDue = round2(totals.total - paidTotal);
     const cash = Pos.cash();
     const cashReceived = cash.received > 0 ? cash.received : 0;
@@ -3318,13 +3460,17 @@ const Pos = {
       cashReceived, changeDue,
       commissionSettled: false, clientTxId: Pos.txId || uid(), syncStatus: 'pending_sync', ...actor()
     };
-    const payment = paidTotal > 0 && { id: uid(), saleId: sale.id, method: f.payMethod.value, amount: paidTotal, reference: '', paidAt: today() };
-    const items = Pos.cart.map(l => {
-      const c = Pos.price(l);
+    const payment = round2(paidTotal - deposit) > 0 && { id: uid(), saleId: sale.id, method: f.payMethod.value, amount: round2(paidTotal - deposit), reference: '', paidAt: today() };
+    const depositPay = deposit > 0 && { id: uid(), saleId: sale.id, method: res.depositMethod || f.payMethod.value, amount: deposit, reference: `Adelanto ${res.code}`, paidAt: res.depositAt || today() };
+    const casc = Number(f.cascadePct.value) > 0 ? ` · cascada ${Number(f.cascadePct.value)}%` : '';
+    const genDisc = f.discType.value !== 'none' && Number(f.discValue.value) > 0 ? ` · desc. general ${f.discType.value === 'pct' ? `${Number(f.discValue.value)}%` : fmtMoney(Number(f.discValue.value))}` : '';
+    const priced = Pos.lines();
+    const items = Pos.cart.map((l, i) => {
+      const c = priced[i];
       return {
         id: uid(), saleId: sale.id, productId: l.productId, name: c.product.name, qty: l.qty, listPriceAtSale: c.product.listPrice,
         promotionId: c.promoDiscAmount ? c.promo.id : '', promoDiscAmount: c.promoDiscAmount,
-        manualDiscType: c.manualDiscAmount ? l.manualDiscType : 'none', manualDiscValue: c.manualDiscAmount ? Number(l.manualDiscValue) || 0 : 0, manualDiscAmount: c.manualDiscAmount,
+        manualDiscType: c.manualDiscAmount ? c.discType : 'none', manualDiscValue: c.manualDiscAmount ? c.discValue : 0, manualDiscAmount: c.manualDiscAmount,
         lineTotal: c.net, unitCostAtSale: c.product.avgCostUnit
       };
     });
@@ -3341,12 +3487,15 @@ const Pos = {
         DB.sales.push(sale);
         DB.sale_items.push(...items);
         if (payment) DB.payments.push(payment);
+        if (depositPay) DB.payments.push(depositPay);
+        if (res) DB.reservations = DB.reservations.map(x => x.id === res.id ? { ...x, status: 'converted', saleId: sale.id, updatedAt: new Date().toISOString() } : x);
       },
-      audit: [log],
-      sync: [['save', 'customers', customer.id], ['save', 'sales', sale.id], ['save', 'sale_items', sale.id], payment && ['save', 'payments', payment.id], ...products.map(p => ['save', 'products', p.id])],
-      affected: ['catalog', 'pos', 'sales', 'commissions', 'dashboard', 'mine']
+      audit: [{ ...log, summary: log.summary + genDisc + casc + (res ? ` · reserva ${res.code}${deposit ? ` · adelanto ${fmtMoney(deposit)}` : ''}` : '') }],
+      sync: [['save', 'customers', customer.id], ['save', 'sales', sale.id], ['save', 'sale_items', sale.id], payment && ['save', 'payments', payment.id], depositPay && ['save', 'payments', depositPay.id], res && ['save', 'reservations', res.id], ...products.map(p => ['save', 'products', p.id])].filter(Boolean),
+      affected: ['catalog', 'pos', 'sales', 'commissions', 'dashboard', 'mine', 'reservations']
     })) return;
     Pos.cart = [];
+    Pos.res = null;
     const method = f.payMethod.value;
     $('#saleForm').reset();
     Phone.fill($('#saleForm').elements);
@@ -3361,6 +3510,156 @@ const Pos = {
     toast('Factura registrada');
   }
 };
+
+/* ===== Reservas ===== */
+const RES_STATUS = { open: 'Abierta', converted: 'Convertida', cancelled: 'Cancelada' };
+const Reservas = {
+  draft: [],
+  editing: null,
+  items: r => { try { return Array.isArray(r.items) ? r.items : JSON.parse(r.items || '[]'); } catch { return []; } },
+  est: items => round2(items.reduce((t, i) => t + (Number(i.qty) || 0) * (Pos.product(i.productId)?.listPrice ?? 0), 0)),
+  open() {
+    if (!guard('sell')) return;
+    Reservas.render();
+    $('#resModal').showModal();
+  },
+  render() {
+    const st = $('#resStatus').value;
+    const list = DB.reservations.filter(r => !st || r.status === st).sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)));
+    $('#resList').innerHTML = list.length ? list.map(r => {
+      const items = Reservas.items(r);
+      const est = Reservas.est(items);
+      return `<article class="res-card">
+        <header><b>${esc(r.code)} · ${esc(r.customerName || r.phone || 'Sin nombre')}</b><span class="badge ${r.status === 'open' ? 'promo' : r.status === 'converted' ? 'ok' : 'bad'}">${RES_STATUS[r.status]}</span></header>
+        <small>Entrega <span class="nw">${r.deliveryDate ? fmtDate(r.deliveryDate) : 'sin fecha'}</span>${r.phone ? ` · <span class="nw">${esc(r.phone)}</span>` : ''}</small>
+        <small>${items.map(i => `${fmtNum(i.qty)} × ${esc(Pos.product(i.productId)?.name ?? i.name)}`).join(' · ')}</small>
+        <small>Estimado <b>${fmtMoney(est)}</b> · Adelanto <b>${fmtMoney(r.deposit)}</b> · Saldo est. <b>${fmtMoney(Math.max(0, est - r.deposit))}</b></small>
+        ${r.status === 'open' ? `<div class="acts"><button type="button" class="btn primary" data-res-convert="${esc(r.id)}">Convertir a venta</button><button type="button" class="btn" data-res-edit="${esc(r.id)}">Editar</button><button type="button" class="btn" data-res-cancel="${esc(r.id)}">Cancelar</button></div>` : ''}
+      </article>`;
+    }).join('') : emptyState('Sin reservas', 'Crea una con «Nueva reserva».');
+  },
+  form(id) {
+    const r = DB.reservations.find(x => x.id === id);
+    Reservas.editing = r?.id ?? null;
+    Reservas.draft = r ? Reservas.items(r).map(i => ({ ...i })) : [];
+    const f = $('#resForm').elements;
+    $('#resForm').reset();
+    Phone.fill(f, r?.phone);
+    f.name.value = r?.customerName ?? '';
+    f.address.value = r?.address ?? '';
+    f.deliveryDate.value = r?.deliveryDate ?? '';
+    f.deposit.value = r ? r.deposit : 0;
+    f.notes.value = r?.notes ?? '';
+    f.pick.innerHTML = DB.products.filter(p => p.active).map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${fmtMoney(p.listPrice)}</option>`).join('');
+    f.depositMethod.innerHTML = DB.config.paymentMethods.map(m => `<option${m === r?.depositMethod ? ' selected' : ''}>${esc(m)}</option>`).join('');
+    $('#resFormTitle').textContent = r ? `Editar ${r.code}` : 'Nueva reserva';
+    Pos.fillPhones();
+    Reservas.lines();
+    $('#resFormModal').showModal();
+  },
+  lines() {
+    $('#resLines').innerHTML = Reservas.draft.map((i, k) => `<div class="res-line"><span>${esc(Pos.product(i.productId)?.name ?? i.name)}</span><input type="number" min="1" step="1" inputmode="numeric" value="${i.qty}" data-res-qty="${k}" aria-label="Cantidad"><button type="button" class="icon-btn" data-res-del="${k}" aria-label="Quitar">${'×'}</button></div>`).join('') || '<p class="sync-note">Agrega los productos estimados.</p>';
+    Reservas.preview();
+  },
+  preview() {
+    const est = Reservas.est(Reservas.draft);
+    const dep = round2(Number($('#resForm').elements.deposit.value) || 0);
+    $('#resPreview').innerHTML = `<div><dt>Estimado (precio de lista)</dt><dd>${fmtMoney(est)}</dd></div><div><dt>Adelanto</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>Saldo estimado</dt><dd>${fmtMoney(Math.max(0, est - dep))}</dd></div>`;
+  },
+  add() {
+    const f = $('#resForm').elements;
+    const p = Pos.product(f.pick.value);
+    const q = Math.floor(Number(f.pickQty.value));
+    if (!p || !(q >= 1)) return toast('Elige producto y cantidad', 'error');
+    const ex = Reservas.draft.find(i => i.productId === p.id);
+    ex ? (ex.qty += q) : Reservas.draft.push({ productId: p.id, name: p.name, qty: q });
+    f.pickQty.value = 1;
+    Reservas.lines();
+  },
+  save(e) {
+    e.preventDefault();
+    const f = $('#resForm').elements;
+    const phone = Phone.compose(f);
+    const name = f.name.value.trim();
+    const dep = f.deposit.value.trim() === '' ? 0 : Number(f.deposit.value);
+    if (!name && normPhone(phone).length < 7) return toast('Escribe el teléfono o el nombre del cliente', 'error');
+    if (!Reservas.draft.length || Reservas.draft.some(i => !(Number(i.qty) >= 1))) return toast('Agrega al menos un producto con cantidad válida', 'error');
+    if (!(dep >= 0)) return toast('Adelanto inválido', 'error');
+    const old = DB.reservations.find(x => x.id === Reservas.editing);
+    const items = Reservas.draft.map(i => ({ productId: i.productId, name: Pos.product(i.productId)?.name ?? i.name, qty: Math.floor(Number(i.qty)) }));
+    const now = new Date().toISOString();
+    const rec = {
+      ...(old ?? { id: uid(), code: nextFolio('R', DB.reservations, 'code', 4), devicePrefix: Device.prefix, status: 'open', saleId: '', createdAt: now, clientTxId: uid(), ...actor() }),
+      customerId: findCustomer(phone)?.id ?? '', customerName: name, phone, address: f.address.value.trim(), deliveryDate: f.deliveryDate.value,
+      items, estTotal: Reservas.est(items), deposit: round2(dep), depositMethod: f.depositMethod.value, notes: f.notes.value.trim(), updatedAt: now, syncStatus: 'pending_sync'
+    };
+    if (!commitState({
+      action: 'sell',
+      patch: () => { DB.reservations = old ? DB.reservations.map(x => x.id === old.id ? rec : x) : [...DB.reservations, rec]; },
+      audit: [audit('reservations', rec.id, old ? 'update' : 'create', `${rec.code} · ${name || phone} · ${items.reduce((t, i) => t + i.qty, 0)} uds · entrega ${rec.deliveryDate || 'sin fecha'} · adelanto ${fmtMoney(rec.deposit)}`)],
+      sync: [['save', 'reservations', rec.id]],
+      affected: ['reservations']
+    })) return;
+    $('#resFormModal').close();
+    toast(old ? 'Reserva actualizada' : `Reserva ${rec.code} guardada`);
+  },
+  cancel(id) {
+    const r = DB.reservations.find(x => x.id === id);
+    if (!r || !confirm(`¿Cancelar la reserva ${r.code}?${r.deposit > 0 ? ` Devuelve el adelanto de ${fmtMoney(r.deposit)} por fuera de la app.` : ''}`)) return;
+    commitState({
+      action: 'sell',
+      patch: () => { DB.reservations = DB.reservations.map(x => x.id === id ? { ...x, status: 'cancelled', updatedAt: new Date().toISOString() } : x); },
+      audit: [audit('reservations', id, 'cancel', `${r.code} cancelada${r.deposit > 0 ? ` · adelanto ${fmtMoney(r.deposit)} por devolver` : ''}`)],
+      sync: [['save', 'reservations', id]],
+      affected: ['reservations']
+    });
+  },
+  convert(id) {
+    const r = DB.reservations.find(x => x.id === id && x.status === 'open');
+    if (!r) return;
+    if (Pos.cart.length && !confirm('Se reemplazará el pedido actual del POS. ¿Continuar?')) return;
+    const want = Reservas.items(r);
+    const lines = want.map(i => { const p = Pos.product(i.productId); return p?.active && p.stockUnits > 0 ? { productId: p.id, qty: Math.min(Number(i.qty) || 0, p.stockUnits), promoOn: true, manualDiscType: 'none', manualDiscValue: '' } : null; }).filter(l => l?.qty > 0);
+    if (!lines.length) return toast('No hay existencias para esta reserva', 'error');
+    const short = want.filter(i => (lines.find(l => l.productId === i.productId)?.qty ?? 0) < i.qty).map(i => i.name);
+    Pos.cart = lines;
+    Pos.res = { id: r.id, code: r.code, deposit: round2(Number(r.deposit) || 0), depositMethod: r.depositMethod, depositAt: String(r.createdAt).slice(0, 10) };
+    $('#resModal').close();
+    showTab('pos');
+    Pos.render();
+    const f = $('#saleForm').elements;
+    Phone.fill(f, r.phone);
+    Pos.checkout();
+    if (!f.name.value) f.name.value = r.customerName;
+    if (!f.address.value) f.address.value = r.address;
+    if (short.length) toast(`Ajustado por existencias: ${short.join(', ')}`, 'error');
+  }
+};
+$('#openRes').addEventListener('click', Reservas.open);
+$('#resStatus').addEventListener('change', Reservas.render);
+$('#resNew').addEventListener('click', () => Reservas.form());
+$('#resAddLine').addEventListener('click', Reservas.add);
+$('#resForm').addEventListener('submit', Reservas.save);
+$('#resForm').addEventListener('input', e => {
+  const k = e.target.dataset.resQty;
+  if (k !== undefined) Reservas.draft[k].qty = Math.max(0, Math.floor(Number(e.target.value) || 0));
+  if (e.target.name === 'phone') {
+    const c = findCustomer(Phone.compose(e.target.form.elements));
+    const f = e.target.form.elements;
+    if (c) { if (!f.name.value) f.name.value = c.name; if (!f.address.value) f.address.value = c.address || ''; }
+  }
+  Reservas.preview();
+});
+$('#resForm').addEventListener('click', e => {
+  const k = e.target.closest('[data-res-del]')?.dataset.resDel;
+  if (k !== undefined) { Reservas.draft.splice(Number(k), 1); Reservas.lines(); }
+});
+$('#resList').addEventListener('click', e => {
+  const d = e.target.closest('button')?.dataset ?? {};
+  if (d.resConvert) Reservas.convert(d.resConvert);
+  if (d.resEdit) Reservas.form(d.resEdit);
+  if (d.resCancel) Reservas.cancel(d.resCancel);
+});
 
 /* ===== Facturas y pagos ===== */
 const buildSaleReceipt = saleId => {
@@ -3486,7 +3785,7 @@ const Sales = {
   totalRows: t => [
     ['Subtotal', fmtMoney(t.subtotal)],
     t.promoDiscAmount && ['Promos', `−${fmtMoney(t.promoDiscAmount)}`],
-    t.manualDiscAmount && ['Descuento manual', `−${fmtMoney(t.manualDiscAmount)}`],
+    t.manualDiscAmount && ['Descuento', `−${fmtMoney(t.manualDiscAmount)}`],
     [t.deliveryNameAtSale ? `Envío · ${esc(t.deliveryNameAtSale)}` : t.deliveryFee > 0 ? 'Envío' : 'Sin envío / Retiro', fmtMoney(t.deliveryFee)],
     ['Total', fmtMoney(t.total), 'grand'],
     can('view_commission') && t.commissionAmount && ['Comisión (interna)', fmtMoney(t.commissionAmount), 'note']
@@ -3689,6 +3988,7 @@ $('#saleForm').addEventListener('click', e => {
     Pos.matchPhone();
     if (Pos.editingCustomer) $('#saleForm').elements.name.focus();
   }
+  if (e.target.closest('[data-unres]')) { Pos.res = null; Pos.update(); Pos.syncQuick(); return; }
   const q = e.target.closest('[data-quick]');
   if (q) Pos.quickPay(q.dataset.quick);
   const cq = e.target.closest('[data-cash]');
@@ -4966,7 +5266,7 @@ $('#importFile').addEventListener('change', Config.importBackup);
   () => refresh(),
   () => Role.apply(),
   () => { if (Session.user()) Role.landing(); },
-  () => Sync.seed(),
+  () => { Sync.unpark(); Sync.seed(); },
   () => Chip.render(),
   () => Sync.flush().then(Sync.pull).catch(() => Chip.render())
 ].forEach(step => { try { step(); } catch (err) { console.error('init', err); } });
