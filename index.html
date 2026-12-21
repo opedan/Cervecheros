@@ -1547,7 +1547,8 @@ const normalizeDB = (data = {}) => {
     ];
   }
   const asBool = v => v === true || /^(true|1|s[ií]|verdadero)$/i.test(String(v ?? '').trim());
-  db.config.deliveryMethods = db.config.deliveryMethods.filter(m => m && m.id).map(m => ({ ...m, name: String(m.name ?? '').trim() || 'Envío', fee: round2(Number(m.fee) || 0), active: asBool(m.active), isDefault: asBool(m.isDefault) }));
+  const isOn = v => (v === undefined || v === null || String(v).trim() === '' ? true : !/^(false|0|no|falso|inactivo)$/i.test(String(v).trim()));
+  db.config.deliveryMethods = db.config.deliveryMethods.filter(m => m && m.id).map(m => ({ ...m, name: String(m.name ?? '').trim() || 'Envío', fee: round2(Number(String(m.fee ?? '').replace(/[$,\s]/g, '')) || 0), active: isOn(m.active), isDefault: asBool(m.isDefault) }));
   if (!db.config.deliveryMethods.length) db.config.deliveryMethods = [{ id: 'dm_home', name: 'Residencial', fee: round2(Number(db.config.defaultDeliveryFee) || 0), active: true, isDefault: true }];
   if (!db.config.deliveryMethods.some(m => m.isDefault && m.active)) {
     const first = db.config.deliveryMethods.find(m => m.active) ?? db.config.deliveryMethods[0];
@@ -1900,7 +1901,7 @@ const Sync = {
       // Filas editadas o creadas a mano en el Sheet: cuarentena, nunca se fusionan solas
       const quarantine = [];
       Object.entries(tables).forEach(([t, rows]) => {
-        if (!Array.isArray(rows) || t === 'config') return;
+        if (!Array.isArray(rows) || t === 'config' || t === 'delivery_methods') return;
         tables[t] = rows.filter(row => {
           if (!row._manual) return true;
           quarantine.push({ table: t, id: row.id ?? '', reason: row._reason || 'editada fuera de la app', row });
@@ -1925,10 +1926,11 @@ const Sync = {
         });
         next.config.brandLogoRef = String(next.config.brandLogoRef ?? '').trim();
       }
-      if (Array.isArray(tables.delivery_methods) && tables.delivery_methods.length && !pending.has('config:config')) {
-        const remote = tables.delivery_methods.map(camelRow);
+      if (Array.isArray(tables.delivery_methods) && tables.delivery_methods.length) {
+        // Filas escritas a mano en el Sheet también valen: sin id se genera uno estable por nombre
+        const remote = tables.delivery_methods.map(camelRow).filter(m => m.id || String(m.name ?? '').trim()).map(m => ({ ...m, id: String(m.id || `dm_${norm(m.name).replace(/[^a-z0-9]+/g, '_')}`) }));
         const local = new Map(next.config.deliveryMethods.map(m => [m.id, m]));
-        remote.forEach(m => { if (!pending.has(`delivery_methods:${m.id}`)) local.set(m.id, { ...local.get(m.id), ...m, fee: money(m.fee) }); });
+        remote.forEach(m => { if (!pending.has(`delivery_methods:${m.id}`)) local.set(m.id, { ...local.get(m.id), ...m, fee: money(String(m.fee ?? '').replace(/[$,\s]/g, '')) }); });
         next.config.deliveryMethods = [...local.values()];
       }
       Sync.PULL_TABLES.filter(t => t !== 'delivery_methods' && (t !== 'reservations' || Array.isArray(tables[t]))).forEach(t => {
@@ -3124,7 +3126,8 @@ const Pos = {
     if (!Pos.cart.length) Pos.res = null;
     const dm = $('#saleForm').elements.deliveryMethodId;
     const curDm = dm.value;
-    dm.innerHTML = Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('');
+    const opts = Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('');
+    if (dm.dataset.opts !== opts) { dm.innerHTML = opts; dm.dataset.opts = opts; }
     dm.value = Delivery.get(curDm)?.active ? curDm : Delivery.def()?.id ?? '';
     Pos.feeUi();
     const pay = $('#saleForm').elements.payMethod;
