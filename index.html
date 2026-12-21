@@ -45,6 +45,11 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .doc-frame .receipt{min-width:0;max-width:100%}
 .doc-frame .receipt.ticket{margin:0 auto}
 .modal-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface,#fff)}
+.cust-suggest{display:grid;gap:4px}
+.cust-suggest button{display:flex;justify-content:space-between;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface,#fff);text-align:left;font:inherit}
+.cust-suggest small{color:var(--muted,#666);white-space:nowrap}
+#customerBlock[data-mode=known] [name=pickCustomer]{display:none}
+#customerBlock[data-mode=known] label:has([name=pickCustomer]){display:none}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -931,6 +936,8 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <div class="card-body" id="customerBlock" data-mode="empty">
           <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" list="customerPhones" inputmode="tel" placeholder="7777-8888" autocomplete="off"></span></label>
           <datalist id="customerPhones"></datalist>
+          <div class="cust-suggest" id="custSuggest" hidden></div>
+          <label class="field">O elige un cliente registrado<select name="pickCustomer"><option value="">— Clientes registrados —</option></select></label>
           <div class="customer-card" id="customerCard" hidden></div>
           <p class="customer-status new" id="customerStatus" aria-live="polite" hidden></p>
           <div id="customerFields" hidden>
@@ -3127,7 +3134,8 @@ const Pos = {
     const dm = $('#saleForm').elements.deliveryMethodId;
     const curDm = dm.value;
     const opts = Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('');
-    if (dm.dataset.opts !== opts) { dm.innerHTML = opts; dm.dataset.opts = opts; }
+    const optsOk = opts || '<option value="">Retiro · $0.00</option>';
+    if (dm.dataset.opts !== optsOk) { dm.innerHTML = optsOk; dm.dataset.opts = optsOk; }
     dm.value = Delivery.get(curDm)?.active ? curDm : Delivery.def()?.id ?? '';
     Pos.feeUi();
     const pay = $('#saleForm').elements.payMethod;
@@ -3290,6 +3298,7 @@ const Pos = {
     if (!f.phone.value) Phone.fill(f);
     $('#checkoutModal').showModal();
     Pos.matchPhone();
+    Pos.suggest();
     Pos.syncQuick();
     (f.phone.value ? f.payAmount : f.phone).focus();
   },
@@ -3345,8 +3354,29 @@ const Pos = {
   },
   editingCustomer: false,
   fillPhones() {
-    $('#customerPhones').innerHTML = [...DB.customers].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 200)
+    $('#customerPhones').innerHTML = [...DB.customers].sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))).slice(0, 200)
       .map(c => `<option value="${esc(c.phone)}" label="${esc(`${c.name} · ${c.address || 'sin dirección'}`)}"></option>`).join('');
+    $('#saleForm').elements.pickCustomer.innerHTML = '<option value="">— Clientes registrados —</option>' + [...DB.customers].filter(c => c.phone || c.name)
+      .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'es')).map(c => `<option value="${esc(c.id)}">${esc(c.name || 'Sin nombre')} · ${esc(c.phone || '')}</option>`).join('');
+  },
+  // Sugerencias propias (iPhone no muestra bien el datalist en campos de teléfono)
+  suggest() {
+    const f = $('#saleForm').elements;
+    const d = normPhone(f.phone.value);
+    const exact = findCustomer(Phone.compose(f));
+    const list = d.length >= 3 && !exact ? DB.customers.filter(c => normPhone(c.phone).includes(d)).slice(0, 5) : [];
+    $('#custSuggest').hidden = !list.length;
+    $('#custSuggest').innerHTML = list.map(c => `<button type="button" data-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}</span><small>${esc(c.phone)}</small></button>`).join('');
+  },
+  pickCustomer(id) {
+    const c = DB.customers.find(x => x.id === id);
+    if (!c) return;
+    const f = $('#saleForm').elements;
+    Phone.fill(f, c.phone);
+    f.pickCustomer.value = '';
+    Pos.matchPhone();
+    Pos.suggest();
+    Pos.update();
   },
   matchPhone() {
     const f = $('#saleForm').elements;
@@ -4013,15 +4043,18 @@ $('#cart').addEventListener('input', e => {
 $('#saleForm').addEventListener('change', e => {
   if (e.target.name === 'payMethod') Pos.syncQuick();
   if (e.target.name === 'deliveryMethodId') { e.target.form.elements.deliveryFeeOverride.value = ''; Pos.feeUi(); Pos.update(); }
-  if (e.target.name === 'phonePrefix') Pos.matchPhone();
+  if (e.target.name === 'phonePrefix') { Pos.matchPhone(); Pos.suggest(); }
+  if (e.target.name === 'pickCustomer' && e.target.value) Pos.pickCustomer(e.target.value);
 });
 $('#saleForm').addEventListener('input', e => {
-  if (e.target.name === 'phone') Pos.matchPhone();
+  if (e.target.name === 'phone') { Pos.matchPhone(); Pos.suggest(); }
   Pos.update();
   Pos.syncQuick();
 });
 $('#saleForm').addEventListener('click', e => {
   if (e.target.id === 'saveFee') return Pos.saveFee();
+  const cu = e.target.closest('[data-cust]');
+  if (cu) return Pos.pickCustomer(cu.dataset.cust);
   if (e.target.id === 'editCustomer') {
     Pos.editingCustomer = !Pos.editingCustomer;
     Pos.matchPhone();
