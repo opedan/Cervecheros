@@ -73,6 +73,7 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .pos-customer .pos-ship{display:grid;gap:10px;padding-top:0}
 .pos-step{font-size:.8125rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#666);margin:0 0 8px;padding:14px 16px 0}
 .pos-customer>.pos-step{padding-bottom:0}
+.pay-date{display:block;margin:4px 0;max-width:11rem;min-height:40px}
 .pair.one-col{grid-template-columns:minmax(0,1fr)}
 .checkout-who{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff)}
 .checkout-who b{display:block}
@@ -991,6 +992,10 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <summary>Entrega y pago</summary>
         <div class="card-body">
           <div class="pair one-col">
+            <label class="field">Fecha de venta<input type="date" name="saleDate" required></label>
+            <label class="field">Fecha de pago<input type="date" name="payDate"></label>
+          </div>
+          <div class="pair one-col">
             <label class="field">Estado<select name="status"><option value="pending">Pendiente</option><option value="delivered">Entregado</option></select></label>
           </div>
           <div class="pair">
@@ -1246,7 +1251,16 @@ const today = () => new Date().toLocaleDateString('en-CA');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const norm = v => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-const fmtDate = d => String(d).split('-').reverse().join('/');
+// Fecha local AAAA-MM-DD: acepta texto, ISO con hora o Date (Sheets) sin correr el día
+const ymd = v => {
+  if (!v) return '';
+  const t = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const d = v instanceof Date ? v : new Date(t);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA');
+};
+const isYmd = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v)) && !Number.isNaN(Date.parse(v));
+const fmtDate = d => String(ymd(d) || d).split('-').reverse().join('/');
 const normPhone = v => String(v ?? '').replace(/\D/g, '');
 const PHONE_PREFIXES = { 503: ['SV', 8], 502: ['GT', 8], 504: ['HN', 8], 505: ['NI', 8], 506: ['CR', 8], 507: ['PA', 8], 52: ['MX', 10], 1: ['US', 10], 34: ['ES', 9], 57: ['CO', 10] };
 const defaultPrefix = () => String((typeof DB !== 'undefined' && DB?.config?.defaultPhonePrefix) || '503');
@@ -1596,6 +1610,9 @@ const normalizeDB = (data = {}) => {
     db.config.deliveryMethods = db.config.deliveryMethods.map(m => ({ ...m, active: m === first ? true : m.active, isDefault: m === first }));
   }
   db.products = db.products.map(({ unitPrice, ...p }) => ({ ...p, listPrice: p.listPrice ?? unitPrice ?? 0, reorderPoint: Number(p.reorderPoint) || 0, category: String(p.category || '').trim() || 'General' }));
+  db.sales.forEach(x => { x.date = ymd(x.date) || x.date; if (x.deliveredAt) x.deliveredAt = ymd(x.deliveredAt); });
+  db.payments.forEach(p => { p.paidAt = ymd(p.paidAt) || p.paidAt; });
+  db.loan_payments.forEach(p => { p.paidAt = ymd(p.paidAt) || p.paidAt; });
   repairCommissions(db);
   db.sales.forEach((x, i) => { if (!x.folio) x.folio = 'F' + String(i + 1).padStart(5, '0'); });
   db.commission_settlements.forEach((x, i) => { if (!x.folio) x.folio = 'L' + String(i + 1).padStart(4, '0'); });
@@ -2383,7 +2400,7 @@ const Mine = {
         </tr>`).join('')}</tbody></table>`;
   }
 };
-$('#mineFrom').value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+$('#mineFrom').value = new Date(Date.now() - 29 * 864e5).toLocaleDateString('en-CA');
 $('#mineTo').value = today();
 ['#mineFrom', '#mineTo', '#mineStatus'].forEach(k => $(k).addEventListener('change', Mine.render));
 $('#mineTable').addEventListener('click', e => { if (e.target.dataset.sale) Sales.open(e.target.dataset.sale); });
@@ -3344,6 +3361,8 @@ const Pos = {
     const back = (el, msg) => { toast(msg, 'error'); $('#posCustomer').scrollIntoView({ block: 'start', behavior: 'smooth' }); el.focus(); };
     if (mode === 'empty') return back(f.phone, 'Primero escribe el teléfono del cliente');
     if (mode === 'new' && !f.name.value.trim()) return back(f.name, 'Escribe el nombre del cliente nuevo');
+    if (!f.saleDate.value) f.saleDate.value = today();
+    if (!f.payDate.value) f.payDate.value = f.saleDate.value;
     Pos.who();
     $('#checkoutModal').showModal();
     Pos.syncQuick();
@@ -3521,6 +3540,8 @@ const Pos = {
     if (fee !== '' && !(Number(fee) >= 0 && Number(fee) <= 999.99)) return toast('Tarifa de envío inválida', 'error');
     const pay = f.payAmount.value.trim();
     if (pay !== '' && !(Number(pay) >= 0)) return toast('Monto pagado inválido', 'error');
+    if (!isYmd(f.saleDate.value)) { f.saleDate.focus(); return toast('Fecha de venta inválida', 'error'); }
+    if (f.payDate.value && !isYmd(f.payDate.value)) { f.payDate.focus(); return toast('Fecha de pago inválida', 'error'); }
     const dv = Number(f.discValue.value);
     if (f.discType.value !== 'none' && (f.discValue.value.trim() === '' || !(dv >= 0) || (f.discType.value === 'pct' && dv > 100))) {
       f.discValue.focus();
@@ -3551,6 +3572,8 @@ const Pos = {
     }
   },
   registerSale(f) {
+    const saleDate = isYmd(f.saleDate.value) ? f.saleDate.value : today();
+    const payDate = isYmd(f.payDate.value) ? f.payDate.value : saleDate;
     const [name, address, notes] = ['name', 'address', 'notes'].map(k => f[k].value.trim());
     const phone = findCustomer(Phone.compose(f))?.phone ?? Phone.compose(f);
     const old = DB.customers.find(c => phoneKey(c.phone) === phoneKey(phone));
@@ -3569,13 +3592,13 @@ const Pos = {
     const cashReceived = cash.received > 0 ? cash.received : 0;
     const changeDue = cashReceived ? Math.max(0, round2(cashReceived - paidTotal)) : 0;
     const sale = {
-      id: uid(), folio: nextFolio('F', DB.sales, 'folio', 5), devicePrefix: Device.prefix, date: today(), customerId: customer.id, customerName: name, phone, address,
+      id: uid(), folio: nextFolio('F', DB.sales, 'folio', 5), devicePrefix: Device.prefix, date: saleDate, customerId: customer.id, customerName: name, phone, address,
       ...totals, paidTotal, balanceDue, status: balanceDue > 0 ? f.status.value : 'paid',
       deliveredAt: f.status.value === 'delivered' ? today() : '',
       cashReceived, changeDue,
       commissionSettled: false, clientTxId: Pos.txId || uid(), syncStatus: 'pending_sync', ...actor()
     };
-    const payment = round2(paidTotal - deposit) > 0 && { id: uid(), saleId: sale.id, method: f.payMethod.value, amount: round2(paidTotal - deposit), reference: '', paidAt: today() };
+    const payment = round2(paidTotal - deposit) > 0 && { id: uid(), saleId: sale.id, method: f.payMethod.value, amount: round2(paidTotal - deposit), reference: '', paidAt: payDate };
     const depositPay = deposit > 0 && { id: uid(), saleId: sale.id, method: res.depositMethod || f.payMethod.value, amount: deposit, reference: `Adelanto ${res.code}`, paidAt: res.depositAt || today() };
     const casc = Number(f.cascadePct.value) > 0 ? ` · cascada ${Number(f.cascadePct.value)}%` : '';
     const genDisc = f.discType.value !== 'none' && Number(f.discValue.value) > 0 ? ` · desc. general ${f.discType.value === 'pct' ? `${Number(f.discValue.value)}%` : fmtMoney(Number(f.discValue.value))}` : '';
@@ -3958,6 +3981,7 @@ const Sales = {
         <div><strong>${esc(s.customerName)}</strong><br>${esc(s.phone)}<br>${esc(s.address)}</div>
         ${!open || s.status === 'paid' ? `<div>${Sales.badge(s)} ${s.deliveredAt ? `<span class="badge ok">Entregado ${fmtDate(s.deliveredAt)}</span>` : open ? '<button type="button" class="btn sm no-print" id="markDelivered">Marcar entregado</button>' : ''}</div>` : `<div><label class="field no-print">Estado<select id="saleStatus">${['pending', 'delivered'].map(k => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${STATUS[k]}</option>`).join('')}</select></label><span class="print-only">${Sales.badge(s)}</span></div>`}
       </div>
+      ${open && can('void_sale') ? `<div class="pair no-print"><label class="field">Fecha de venta<input type="date" id="saleDateEdit" value="${esc(ymd(s.date))}"${s.commissionSettled ? ' disabled title="Comisión liquidada: fecha bloqueada"' : ''}></label></div>` : ''}
       ${can('manage') ? `<p class="sync-note no-print">${s.syncStatus === 'synced' ? 'Sincronizada con Google Sheets' : DB.config.scriptUrl ? 'Pendiente de sincronizar' : 'Guardada solo en este dispositivo'} · Tx ${esc(s.clientTxId)}</p>` : ''}
       ${open ? '' : `<p class="alert">Anulada el ${fmtDate(s.voidedAt.slice(0, 10))}: ${esc(s.voidReason)}. El stock fue devuelto.${s.paidTotal > 0 ? ` Se habían cobrado ${fmtMoney(s.paidTotal)}; la devolución al cliente se gestiona aparte.` : ''}</p>`}
       <dl class="summary">
@@ -3988,7 +4012,7 @@ const Sales = {
       </form>` : ''}
       <details class="card history" ${payments.length ? 'open' : ''}>
         <summary>Pagos <span class="badge">${payments.length}</span></summary>
-        ${payments.length ? `<dl class="card-body">${payments.map(p => `<div class="line-head"><dt style="flex:1">${esc(p.method)}<small>${fmtDate(p.paidAt)}${p.reference ? ` · ${esc(p.reference)}` : ''}</small></dt><dd><strong>${fmtMoney(p.amount)}</strong></dd></div>`).join('')}</dl>` : emptyState('Sin pagos', 'Los abonos aparecerán aquí.')}
+        ${payments.length ? `<dl class="card-body">${payments.map(p => `<div class="line-head"><dt style="flex:1">${esc(p.method)}${open && can('void_sale') ? `<input type="date" class="pay-date no-print" data-pay-date="${esc(p.id)}" value="${esc(ymd(p.paidAt))}" aria-label="Fecha del pago">` : ''}<small>${fmtDate(p.paidAt)}${p.reference ? ` · ${esc(p.reference)}` : ''}</small></dt><dd><strong>${fmtMoney(p.amount)}</strong></dd></div>`).join('')}</dl>` : emptyState('Sin pagos', 'Los abonos aparecerán aquí.')}
       </details>
       ${can('manage') && logs.length ? `<details class="card history no-print"><summary>Historial <span class="badge">${logs.length}</span></summary><div class="card-body audit">${logs.map(Config.auditRow).join('')}</div></details>` : ''}`;
   },
@@ -4045,6 +4069,34 @@ const Sales = {
     })) return;
     Sales.renderDetail();
     toast(message);
+  },
+
+  setDate(v) {
+    const old = DB.sales.find(x => x.id === Sales.id);
+    if (!old || !isYmd(v) || v === old.date) return Sales.renderDetail();
+    if (old.commissionSettled) { toast('Comisión liquidada: la fecha no se puede cambiar', 'error'); return Sales.renderDetail(); }
+    if (!commitState({
+      action: 'void_sale',
+      patch: () => { DB.sales = DB.sales.map(x => x.id === old.id ? { ...x, date: v, syncStatus: 'pending_sync' } : x); },
+      audit: [audit('sales', old.id, 'date', `Fecha de venta ${fmtDate(old.date)} → ${fmtDate(v)}`)],
+      sync: [['save', 'sales', old.id]],
+      affected: ['sales', 'commissions', 'dashboard', 'mine']
+    })) return;
+    Sales.renderDetail();
+    toast('Fecha de venta actualizada');
+  },
+  setPayDate(id, v) {
+    const p = DB.payments.find(x => x.id === id);
+    if (!p || !isYmd(v) || v === p.paidAt) return Sales.renderDetail();
+    if (!commitState({
+      action: 'void_sale',
+      patch: () => { DB.payments = DB.payments.map(x => x.id === id ? { ...x, paidAt: v } : x); },
+      audit: [audit('sales', p.saleId, 'payment_date', `Pago ${fmtMoney(p.amount)} ${esc(p.method)}: ${fmtDate(p.paidAt)} → ${fmtDate(v)}`)],
+      sync: [['save', 'payments', id]],
+      affected: ['sales', 'commissions', 'dashboard', 'mine']
+    })) return;
+    Sales.renderDetail();
+    toast('Fecha de pago actualizada');
   },
 
   pay(e) {
@@ -4158,7 +4210,10 @@ $('#saleDetail').addEventListener('click', e => {
   if (e.target.id === 'printTicket') Receipt.print(Sales.id, true);
   if (e.target.id === 'saveReceipt') Receipt.save(Sales.id);
 });
-$('#saleDetail').addEventListener('change', e => { if (e.target.id === 'saleStatus') Sales.patch({ status: e.target.value, deliveredAt: e.target.value === 'delivered' ? today() : '' }, 'Estado actualizado'); });
+$('#saleDetail').addEventListener('change', e => {
+  if (e.target.id === 'saleDateEdit') return Sales.setDate(e.target.value);
+  if (e.target.dataset.payDate) return Sales.setPayDate(e.target.dataset.payDate, e.target.value);
+  if (e.target.id === 'saleStatus') Sales.patch({ status: e.target.value, deliveredAt: e.target.value === 'delivered' ? today() : '' }, 'Estado actualizado'); });
 
 /* ===== Comisiones ===== */
 const TRIGGERS = {
