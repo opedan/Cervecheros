@@ -3892,25 +3892,56 @@ $('#docPreviewPrint').addEventListener('click', () => {
   printDoc(html, html.includes('receipt ticket'), Preview.ctx);
 });
 $('#docPreviewWa').addEventListener('click', () => Preview.ctx?.wa?.());
+$('#docPreview').addEventListener('close', () => { $('#docPreview>.modal-body').scrollTop = 0; });
 $('#docPreviewShare').addEventListener('click', () => Preview.ctx?.share?.());
-const Receipt = {
-  print(saleId, ticket = false) {
-    const r = buildSaleReceipt(saleId);
-    printDoc(r.html, ticket, { title: `Comprobante ${r.folio}`, share: () => Receipt.save(saleId), wa: () => open(r.waUrl, '_blank', 'noopener') });
-  },
-  save(saleId) {
-    const r = buildSaleReceipt(saleId);
-    const name = `${DB.config.businessName.normalize('NFD').replace(/[^\w]+/g, '-').toLowerCase()}-${r.folio}.html`;
-    const blob = new Blob([r.doc], { type: 'text/html;charset=utf-8' });
-    if ('download' in HTMLAnchorElement.prototype) {
-      download(blob, name);
-      toast('Comprobante guardado. Ábrelo y usa "Imprimir / Guardar PDF" para PDF.');
-    } else {
-      const url = URL.createObjectURL(blob);
-      if (!open(url, '_blank')) location.href = url;
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+// WhatsApp: pestaña nueva; si el navegador la bloquea (app de inicio iOS, WebView) navega directo
+const openWa = url => { const w = open(url, '_blank'); if (w) w.opener = null; else location.href = url; };
+const asTicket = html => html.replace('class="receipt"', 'class="receipt ticket"');
+// Compartir: archivo nativo si canShare lo permite → descarga → vista previa → abrir el documento
+const shareDoc = async ({ doc, name, title, text, preview }) => {
+  const blob = new Blob([doc], { type: 'text/html;charset=utf-8' });
+  try {
+    const file = new File([blob], name, { type: 'text/html' });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title, text });
+      return 'shared';
     }
+  } catch (err) {
+    if (err?.name === 'AbortError') return 'cancelled';
   }
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if ('download' in HTMLAnchorElement.prototype && canPrint() && !ios) {
+    download(blob, name);
+    toast('Archivo guardado. Ábrelo y usa Imprimir → Guardar como PDF.');
+    return 'downloaded';
+  }
+  if (preview) { preview(); return 'preview'; }
+  const url = URL.createObjectURL(blob);
+  const w = open(url, '_blank');
+  if (!w) location.href = url;
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'opened';
+};
+const fileSlug = v => String(v).normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+const Receipt = {
+  ctx(saleId, ticket) {
+    const r = buildSaleReceipt(saleId);
+    return { title: `Comprobante ${r.folio}`, share: () => Receipt.share(saleId, ticket, true), wa: () => openWa(r.waUrl) };
+  },
+  print(saleId, ticket = false) {
+    printDoc(buildSaleReceipt(saleId).html, ticket, Receipt.ctx(saleId, ticket));
+  },
+  share(saleId, ticket = false, inPreview = false) {
+    const r = buildSaleReceipt(saleId);
+    return shareDoc({
+      doc: ticket ? asTicket(r.doc) : r.doc,
+      name: `${fileSlug(DB.config.businessName)}-${r.folio}${ticket ? '-ticket' : ''}.html`,
+      title: `Comprobante ${r.folio}`,
+      text: r.text.split('\n').slice(0, 4).join('\n'),
+      preview: inPreview ? null : () => Preview.open({ ...Receipt.ctx(saleId, ticket), html: ticket ? asTicket(r.html) : r.html })
+    });
+  },
+  save(saleId) { return Receipt.share(saleId); }
 };
 addEventListener('afterprint', () => {
   document.body.classList.remove('print-receipt', 'print-ticket');
@@ -3997,7 +4028,7 @@ const Sales = {
         <a class="btn" href="${esc(Sales.whatsapp(s))}" target="_blank" rel="noopener">WhatsApp</a>
         <button type="button" class="btn" id="printSale">PDF / Imprimir</button>
         <button type="button" class="btn" id="printTicket">Ticket</button>
-        <button type="button" class="btn" id="saveReceipt">Guardar en dispositivo</button>
+        <button type="button" class="btn" id="saveReceipt">Compartir / guardar</button>
         ${!can('void_sale') ? '' : open ? '<button type="button" class="btn danger" id="voidSale">Anular factura</button>' : '<button type="button" class="btn" id="redoSale">Rehacer en POS</button>'}
       </div>
       ${open && s.balanceDue > 0 ? `<form class="stack-form no-print" id="paymentForm">
@@ -4985,30 +5016,24 @@ const LoanShare = {
     commitState({ audit: [audit('loans', id, 'loan_statement_shared', `${l.code} · canal ${channel} · saldo ${fmtMoney(l.balance)}`)], affected: [] });
   },
   whatsapp(id) {
-    open(buildLoanStatement(id).waUrl, '_blank', 'noopener');
+    openWa(buildLoanStatement(id).waUrl);
     LoanShare.log(id, 'whatsapp');
   },
   print(id, ticket = false) {
     LoanShare.log(id, ticket ? 'ticket' : 'print');
     const st = buildLoanStatement(id);
-    printDoc(st.html, ticket, { title: `Estado de cuenta ${st.code}`, share: () => LoanShare.file(id), wa: () => LoanShare.whatsapp(id) });
+    printDoc(st.html, ticket, { title: `Estado de cuenta ${st.code}`, share: () => LoanShare.file(id, ticket, true), wa: () => LoanShare.whatsapp(id) });
   },
-  async file(id) {
+  async file(id, ticket = false, inPreview = false) {
     const st = buildLoanStatement(id);
-    const name = `estado-cuenta-${st.code}-${today()}.html`;
-    const blob = new Blob([st.doc], { type: 'text/html;charset=utf-8' });
-    const file = new File([blob], name, { type: 'text/html' });
-    try {
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: `Estado de cuenta ${st.code}`, text: st.text.split('\n').slice(0, 4).join('\n') });
-        return LoanShare.log(id, 'file');
-      }
-    } catch (err) {
-      if (err.name === 'AbortError') return;
-    }
-    download(blob, name);
-    toast('Estado de cuenta guardado. Ábrelo y usa "Imprimir / Guardar PDF" para PDF.');
-    LoanShare.log(id, 'file');
+    const res = await shareDoc({
+      doc: ticket ? asTicket(st.doc) : st.doc,
+      name: `estado-cuenta-${st.code}-${today()}${ticket ? '-ticket' : ''}.html`,
+      title: `Estado de cuenta ${st.code}`,
+      text: st.text.split('\n').slice(0, 4).join('\n'),
+      preview: inPreview ? null : () => Preview.open({ title: `Estado de cuenta ${st.code}`, html: ticket ? asTicket(st.html) : st.html, share: () => LoanShare.file(id, ticket, true), wa: () => LoanShare.whatsapp(id) })
+    });
+    if (res !== 'cancelled') LoanShare.log(id, 'file');
   }
 };
 
