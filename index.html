@@ -479,6 +479,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
 .btn-row{display:flex;flex-wrap:wrap;gap:10px}
 .btn-row>*{flex:1 1 150px}
 @page ticket{size:80mm auto;margin:3mm}
+@media print{.receipt img:not([src]),.receipt img[src=""]{display:none}}
 @media print{
   @page{margin:14mm}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact;animation:none!important;transition:none!important}
@@ -2517,7 +2518,9 @@ const Brand = {
     img.referrerPolicy = $('#printLogo').referrerPolicy = 'no-referrer';
     const alt = driveAltUrl(cfg.brandLogoRef);
     img.dataset.alt = $('#printLogo').dataset.alt = alt;
-    img.onerror = $('#printLogo').onerror = e => { const t = e.target; if (t.dataset.alt) { t.src = t.dataset.alt; t.dataset.alt = ''; } else t.hidden = true; };
+    img.onerror = $('#printLogo').onerror = e => { const t = e.target; if (t.dataset.alt) { t.src = t.dataset.alt; t.dataset.alt = ''; } else { t.hidden = true; if (t === img) Logo.failed = true; } };
+    Logo.reset();
+    img.onload = () => { if (!img.src.startsWith('data:')) { Logo.url = img.currentSrc || img.src; Logo.failed = false; } };
     img.hidden = !brandLogo;
     if (brandLogo) img.src = brandLogo;
   },
@@ -2623,9 +2626,53 @@ const normalizeDriveImageUrl = ref => {
 const normalizeImageUrl = normalizeDriveImageUrl;
 const brandInitials = (name = DB.config.businessName) => String(name || 'C').trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase();
 const logoSrc = (cfg = DB.config) => normalizeDriveImageUrl(cfg.brandLogoRef) || (String(cfg.brandLogo || '').startsWith('data:') ? cfg.brandLogo : '');
+// URL del logo ya resuelta por la app (la que cargó en el encabezado) y copia embebida para archivos
+const Logo = {
+  ref: '', url: '', dataUrl: '', failed: false,
+  reset() { const ref = DB.config.brandLogoRef || DB.config.brandLogo || ''; if (ref !== Logo.ref) Object.assign(Logo, { ref, url: '', dataUrl: '', failed: false }); },
+  src: (cfg = DB.config) => (cfg === DB.config && !Logo.failed && Logo.url) || logoSrc(cfg),
+  load: (u, ms) => new Promise(res => { const im = new Image(); const t = setTimeout(() => res(null), ms); im.referrerPolicy = 'no-referrer'; im.onload = () => { clearTimeout(t); res(u); }; im.onerror = () => { clearTimeout(t); res(null); }; im.src = u; }),
+  async check(ms = 1200) {
+    Logo.reset();
+    const base = logoSrc();
+    if (!base) return null;
+    if (base.startsWith('data:')) return (Logo.dataUrl = Logo.url = base);
+    if (Logo.url) return Logo.url;
+    if (!navigator.onLine) return null;
+    const ok = await Logo.load(base, ms) || (driveAltUrl(DB.config.brandLogoRef) && await Logo.load(driveAltUrl(DB.config.brandLogoRef), ms));
+    Logo.failed = !ok;
+    if (ok) Logo.url = ok;
+    return ok;
+  },
+  // Intenta incrustar el logo (si el servidor permite CORS); si no, el archivo usa la URL con respaldo a iniciales
+  async embed(ms = 2500) {
+    if (Logo.dataUrl || !(await Logo.check())) return Logo.dataUrl;
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), ms);
+      const blob = await (await fetch(Logo.url, { mode: 'cors', referrerPolicy: 'no-referrer', signal: ctl.signal })).blob();
+      clearTimeout(t);
+      if (blob.type.startsWith('image/')) Logo.dataUrl = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(''); fr.readAsDataURL(blob); });
+    } catch {}
+    return Logo.dataUrl;
+  },
+  // Documento para compartir: logo embebido, URL resuelta o iniciales; nunca un ícono roto
+  async forDoc(doc) {
+    await Promise.race([Logo.embed(), new Promise(res => setTimeout(res, 1200))]);
+    const src = Logo.dataUrl || (!Logo.failed && Logo.url);
+    return doc.replace(/<img [^>]*onerror="[^"]*"[^>]*>/, m => src ? m.replace(/src="[^"]*"/, `src="${esc(src)}"`) : `<span class="logo-ph">${esc(brandInitials())}</span>`);
+  },
+  // Espera breve a que las imágenes del documento estén listas; las que no, pasan a iniciales
+  async settle(root, ms = 1500) {
+    const imgs = [...root.querySelectorAll('img[data-fallback]')];
+    if (navigator.onLine && imgs.length) await Promise.race([Promise.all(imgs.map(i => (i.complete && i.naturalWidth ? 0 : i.decode().catch(() => new Promise(res => { i.addEventListener('load', res, { once: true }); setTimeout(res, ms); }))))), new Promise(res => setTimeout(res, ms))]);
+    root.querySelectorAll('img[data-fallback]').forEach(i => { if (!(i.complete && i.naturalWidth)) i.outerHTML = i.dataset.fallback; });
+  }
+};
 const logoImg = (cfg = DB.config) => {
   const ph = `<span class="logo-ph">${esc(brandInitials(cfg.businessName))}</span>`;
-  const src = logoSrc(cfg);
+  if (cfg === DB.config && Logo.failed && !String(logoSrc(cfg)).startsWith('data:')) return ph;
+  const src = Logo.src(cfg);
   return src && (navigator.onLine || src.startsWith('data:')) ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer" data-alt="${esc(driveAltUrl(cfg.brandLogoRef))}" data-fallback="${esc(ph)}" onerror="${IMG_FALLBACK}">` : ph;
 };
 const catFallback = (category, name) => {
@@ -3866,19 +3913,21 @@ const Preview = {
     Preview.ctx = ctx;
     $('#docPreviewTitle').textContent = ctx.title;
     $('#docPreviewBody').innerHTML = ctx.html;
+    Logo.settle($('#docPreviewBody'), 4000);
     $('#docPreviewWa').hidden = !ctx.wa;
     $('#docPreviewPrint').hidden = !canPrint();
     $('#docPreviewNote').textContent = canPrint() ? '' : 'Este navegador no permite imprimir. Usa «Guardar / compartir» y elige «Imprimir» o «Guardar en Archivos» desde el menú de compartir.';
     $('#docPreview').showModal();
   }
 };
-const printDoc = (html, ticket = false, ctx = {}) => {
+const printDoc = async (html, ticket = false, ctx = {}) => {
   const doc = ticket ? html.replace('class="receipt"', 'class="receipt ticket"') : html;
   const fallback = () => Preview.open({ title: ctx.title || 'Vista previa', html: doc, ...ctx });
   if (!canPrint()) return fallback();
   $('#receiptPrint').innerHTML = doc;
   document.body.classList.add('print-receipt');
   document.body.classList.toggle('print-ticket', ticket);
+  await Logo.settle($('#receiptPrint'));
   try {
     print();
   } catch {
@@ -3931,10 +3980,11 @@ const Receipt = {
   print(saleId, ticket = false) {
     printDoc(buildSaleReceipt(saleId).html, ticket, Receipt.ctx(saleId, ticket));
   },
-  share(saleId, ticket = false, inPreview = false) {
+  async share(saleId, ticket = false, inPreview = false) {
     const r = buildSaleReceipt(saleId);
+    const doc = await Logo.forDoc(ticket ? asTicket(r.doc) : r.doc);
     return shareDoc({
-      doc: ticket ? asTicket(r.doc) : r.doc,
+      doc,
       name: `${fileSlug(DB.config.businessName)}-${r.folio}${ticket ? '-ticket' : ''}.html`,
       title: `Comprobante ${r.folio}`,
       text: r.text.split('\n').slice(0, 4).join('\n'),
@@ -5027,7 +5077,7 @@ const LoanShare = {
   async file(id, ticket = false, inPreview = false) {
     const st = buildLoanStatement(id);
     const res = await shareDoc({
-      doc: ticket ? asTicket(st.doc) : st.doc,
+      doc: await Logo.forDoc(ticket ? asTicket(st.doc) : st.doc),
       name: `estado-cuenta-${st.code}-${today()}${ticket ? '-ticket' : ''}.html`,
       title: `Estado de cuenta ${st.code}`,
       text: st.text.split('\n').slice(0, 4).join('\n'),
@@ -5478,6 +5528,8 @@ $('#importFile').addEventListener('change', Config.importBackup);
 
 [
   () => Brand.apply(DB.config),
+  () => setTimeout(() => Logo.embed(), 1500),
+  () => addEventListener('online', () => { Logo.failed = false; }),
   () => refresh(),
   () => Role.apply(),
   () => { if (Session.user()) Role.landing(); },
