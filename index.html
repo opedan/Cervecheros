@@ -50,6 +50,36 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .cust-suggest small{color:var(--muted,#666);white-space:nowrap}
 #customerBlock[data-mode=known] [name=pickCustomer]{display:none}
 #customerBlock[data-mode=known] label:has([name=pickCustomer]){display:none}
+.pos-customer{margin-bottom:14px}
+/* Cliente elegido: el bloque se compacta y queda fijo arriba mientras se arma el pedido */
+#posCustomer[data-collapsed] label:has([name=phone]),#posCustomer[data-collapsed] label:has([name=pickCustomer]),#posCustomer[data-collapsed] #custSuggest,#posCustomer[data-collapsed] .pos-step{display:none}
+#posCustomer[data-collapsed]{position:sticky;top:calc(60px + env(safe-area-inset-top));z-index:5;box-shadow:0 6px 16px rgb(0 0 0 / .08)}
+#posCustomer[data-collapsed] .card-body{padding:8px 12px;gap:8px}
+#posCustomer[data-collapsed] .pos-ship{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}
+#posCustomer[data-collapsed] .pos-ship>label{grid-column:1/-1}
+#posCustomer[data-collapsed] .pos-ship>label{font-size:0;gap:0}
+#posCustomer[data-collapsed] .pos-ship select{font-size:16px;min-height:40px;padding-top:6px;padding-bottom:6px}
+#posCustomer[data-collapsed] .customer-card{padding:6px 10px}
+#posCustomer[data-collapsed] .customer-card .badge{display:none}
+#posCustomer[data-collapsed] .customer-card br{display:none}
+#posCustomer[data-collapsed] .customer-card small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#posCustomer[data-collapsed] .customer-card div{display:flex;flex-direction:column}
+#posCustomer[data-collapsed] .card-body+.card-body{padding-top:0}
+#posCustomer[data-collapsed] .fee-row,#posCustomer[data-collapsed] #feeInfo{display:none}
+.customer-card .card-acts{display:flex;gap:6px;flex:none}
+.customer-card .card-acts .btn{min-height:40px}
+@media (min-width:860px){#posCustomer[data-collapsed]{position:static;box-shadow:none}#posCustomer[data-collapsed] .fee-row{display:grid}}
+.pos-customer .card-body{border-top:0;padding-top:4px}
+.pos-customer .pos-ship{display:grid;gap:10px;padding-top:0}
+.pos-step{font-size:.8125rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#666);margin:0 0 8px;padding:14px 16px 0}
+.pos-customer>.pos-step{padding-bottom:0}
+.pair.one-col{grid-template-columns:minmax(0,1fr)}
+.checkout-who{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff)}
+.checkout-who b{display:block}
+.checkout-who small{display:block;color:var(--muted,#666)}
+.checkout-who>div{min-width:0}
+.checkout-who .btn{flex:none;white-space:nowrap;min-height:44px}
+@media (min-width:860px){.pos-customer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:8px}.pos-customer>.pos-step{grid-column:1/-1}}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -556,6 +586,31 @@ tr.void td:not(:last-child){text-decoration:line-through}
 <main>
   <div class="print-head" id="printHead"><div><h1 id="printTitle"></h1><small id="printSub"></small></div><img id="printLogo" alt="" hidden></div>
   <section class="view" id="view-pos"><div class="page-head"><h1>POS</h1><button type="button" class="btn" id="openRes">Reservas</button></div>
+    <section class="card pos-customer" id="posCustomer" aria-label="Cliente y envío">
+      <h2 class="pos-step">1 · Cliente y envío</h2>
+        <div class="card-body" id="customerBlock" data-mode="empty">
+          <label class="field">Teléfono<span class="tel"><select form="saleForm" name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input form="saleForm" type="tel" name="phone" list="customerPhones" inputmode="tel" placeholder="7777-8888" autocomplete="off"></span></label>
+          <datalist id="customerPhones"></datalist>
+          <div class="cust-suggest" id="custSuggest" hidden></div>
+          <label class="field">O elige un cliente registrado<select form="saleForm" name="pickCustomer"><option value="">— Clientes registrados —</option></select></label>
+          <div class="customer-card" id="customerCard" hidden></div>
+          <p class="customer-status new" id="customerStatus" aria-live="polite" hidden></p>
+          <div id="customerFields" hidden>
+            <label class="field">Nombre<input form="saleForm" name="name" autocomplete="off" maxlength="60"></label>
+            <label class="field">Dirección<input form="saleForm" name="address" autocomplete="off" maxlength="160"></label>
+            <details id="notesBlock"><summary>Notas (opcional)</summary><label class="field">Notas<input form="saleForm" name="notes" autocomplete="off" maxlength="160"></label></details>
+          </div>
+        </div>
+        <div class="card-body pos-ship">
+            <label class="field">Envío<select form="saleForm" name="deliveryMethodId"></select></label>
+          <div class="fee-row" id="feeOverrideWrap">
+            <label class="field">Tarifa de envío<input form="saleForm" type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
+            <button type="button" class="btn" id="saveFee">Guardar como tarifa</button>
+          </div>
+          <p class="sync-note" id="feeInfo" hidden></p>
+        </div>
+    </section>
+    <h2 class="pos-step">2 · Pedido</h2>
     <div class="pos">
       <div class="card">
         <div class="filters one"><input type="search" id="posSearch" placeholder="Nombre o SKU" aria-label="Buscar producto para vender"></div>
@@ -931,34 +986,13 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
   <form id="saleForm" autocomplete="off" novalidate>
     <div class="sheet-body">
-      <details class="card history" open>
-        <summary>Cliente</summary>
-        <div class="card-body" id="customerBlock" data-mode="empty">
-          <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" list="customerPhones" inputmode="tel" placeholder="7777-8888" autocomplete="off"></span></label>
-          <datalist id="customerPhones"></datalist>
-          <div class="cust-suggest" id="custSuggest" hidden></div>
-          <label class="field">O elige un cliente registrado<select name="pickCustomer"><option value="">— Clientes registrados —</option></select></label>
-          <div class="customer-card" id="customerCard" hidden></div>
-          <p class="customer-status new" id="customerStatus" aria-live="polite" hidden></p>
-          <div id="customerFields" hidden>
-            <label class="field">Nombre<input name="name" autocomplete="off" maxlength="60"></label>
-            <label class="field">Dirección<input name="address" autocomplete="off" maxlength="160"></label>
-            <details id="notesBlock"><summary>Notas (opcional)</summary><label class="field">Notas<input name="notes" autocomplete="off" maxlength="160"></label></details>
-          </div>
-        </div>
-      </details>
+      <div class="checkout-who" id="checkoutWho"></div>
       <details class="card history" open>
         <summary>Entrega y pago</summary>
         <div class="card-body">
-          <div class="pair">
-            <label class="field">Envío<select name="deliveryMethodId"></select></label>
+          <div class="pair one-col">
             <label class="field">Estado<select name="status"><option value="pending">Pendiente</option><option value="delivered">Entregado</option></select></label>
           </div>
-          <div class="fee-row" id="feeOverrideWrap">
-            <label class="field">Tarifa de envío<input type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
-            <button type="button" class="btn" id="saveFee">Guardar como tarifa</button>
-          </div>
-          <p class="sync-note" id="feeInfo" hidden></p>
           <div class="pair">
             <label class="field">Descuento general<select name="discType"><option value="none">Sin descuento</option><option value="pct">Porcentaje (%)</option><option value="amount">Monto ($)</option></select></label>
             <label class="field">Valor<input type="number" name="discValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
@@ -3138,6 +3172,8 @@ const Pos = {
     if (dm.dataset.opts !== optsOk) { dm.innerHTML = optsOk; dm.dataset.opts = optsOk; }
     dm.value = Delivery.get(curDm)?.active ? curDm : Delivery.def()?.id ?? '';
     Pos.feeUi();
+    if (!$('#saleForm').elements.phonePrefix.options.length) Phone.fill($('#saleForm').elements);
+    if (!$('#checkoutModal').open && document.activeElement?.form?.id !== 'saleForm') Pos.fillPhones();
     const pay = $('#saleForm').elements.payMethod;
     const method = pay.value;
     pay.innerHTML = DB.config.paymentMethods.map(m => `<option>${esc(m)}</option>`).join('');
@@ -3245,6 +3281,7 @@ const Pos = {
     const units = Pos.cart.reduce((n, l) => n + l.qty, 0);
     $('#checkoutBtn').disabled = !Pos.cart.length;
     $('#checkoutBtn').textContent = Pos.cart.length ? `Cobrar ${fmtMoney(t.total)}` : 'Cobrar';
+    if ($('#checkoutModal').open) Pos.who();
     $('#saleSubmit').textContent = `Facturar ${fmtMoney(t.total)}`;
     $('#cartBar').innerHTML = `<span>Ver pedido · ${fmtNum(units)} uds</span><span>${fmtMoney(t.total)}</span>`;
     Pos.syncPicks();
@@ -3262,6 +3299,13 @@ const Pos = {
       }
     }
     return '';
+  },
+  who() {
+    const f = $('#saleForm').elements;
+    const c = findCustomer(Phone.compose(f));
+    const m = Delivery.get(f.deliveryMethodId.value) ?? Delivery.def();
+    const t = Pos.totals();
+    $('#checkoutWho').innerHTML = `<div><b>${esc(c?.name || f.name.value.trim())}</b><small>${esc(Phone.compose(f))} · ${esc(c?.address || f.address.value.trim() || 'Sin dirección')}</small><small>${esc(m?.name ?? 'Retiro')} · ${fmtMoney(t.deliveryFee)}</small></div><button type="button" class="btn" id="whoChange">Cambiar</button>`;
   },
   feeUi() {
     const f = $('#saleForm').elements;
@@ -3295,12 +3339,15 @@ const Pos = {
     Pos.txId = uid();
     Pos.fillPhones();
     const f = $('#saleForm').elements;
-    if (!f.phone.value) Phone.fill(f);
-    $('#checkoutModal').showModal();
     Pos.matchPhone();
-    Pos.suggest();
+    const mode = $('#customerBlock').dataset.mode;
+    const back = (el, msg) => { toast(msg, 'error'); $('#posCustomer').scrollIntoView({ block: 'start', behavior: 'smooth' }); el.focus(); };
+    if (mode === 'empty') return back(f.phone, 'Primero escribe el teléfono del cliente');
+    if (mode === 'new' && !f.name.value.trim()) return back(f.name, 'Escribe el nombre del cliente nuevo');
+    Pos.who();
+    $('#checkoutModal').showModal();
     Pos.syncQuick();
-    (f.phone.value ? f.payAmount : f.phone).focus();
+    f.payAmount.focus();
   },
 
   ticketVisible: false,
@@ -3393,8 +3440,9 @@ const Pos = {
     $('#customerBlock').dataset.mode = mode;
     $('#customerCard').hidden = mode !== 'known';
     if (c) $('#customerCard').innerHTML = `<div><strong>${esc(c.name)}</strong><span class="badge ok">Registrado</span><br><small>${esc(c.address || 'Sin dirección')} · ${fmtNum(DB.sales.filter(s => s.customerId === c.id && s.status !== 'voided').length)} compras</small>${c.notes ? `<small>${esc(c.notes)}</small>` : ''}</div>
-      <button type="button" class="btn sm" id="editCustomer" aria-expanded="${Pos.editingCustomer}">${Pos.editingCustomer ? 'Listo' : 'Editar'}</button>`;
+      <span class="card-acts"><button type="button" class="btn sm" id="editCustomer" aria-expanded="${Pos.editingCustomer}">${Pos.editingCustomer ? 'Listo' : 'Editar'}</button><button type="button" class="btn sm" id="changeCustomer">Cambiar</button></span>`;
     $('#customerFields').hidden = mode === 'empty' || (mode === 'known' && !Pos.editingCustomer);
+    $('#posCustomer').toggleAttribute('data-collapsed', mode === 'known' && !Pos.editingCustomer);
     $('#customerStatus').hidden = mode !== 'new';
     $('#customerStatus').textContent = mode === 'new' ? 'Número nuevo: escribe nombre y dirección; se registrará al facturar.' : '';
     $('#customerStatus').hidden = mode !== 'new';
@@ -3566,6 +3614,9 @@ const Pos = {
     const method = f.payMethod.value;
     $('#saleForm').reset();
     Phone.fill($('#saleForm').elements);
+    Pos.matchedId = '';
+    Pos.matchPhone();
+    Pos.suggest();
     Pos.txId = '';
     Pos.syncCash();
     f.payMethod.value = method;
@@ -3696,9 +3747,10 @@ const Reservas = {
     Pos.render();
     const f = $('#saleForm').elements;
     Phone.fill(f, r.phone);
-    Pos.checkout();
+    Pos.matchPhone();
     if (!f.name.value) f.name.value = r.customerName;
     if (!f.address.value) f.address.value = r.address;
+    Pos.checkout();
     if (short.length) toast(`Ajustado por existencias: ${short.join(', ')}`, 'error');
   }
 };
@@ -4040,21 +4092,31 @@ $('#cart').addEventListener('input', e => {
   }
   Pos.update();
 });
-$('#saleForm').addEventListener('change', e => {
+[$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('change', e => {
   if (e.target.name === 'payMethod') Pos.syncQuick();
   if (e.target.name === 'deliveryMethodId') { e.target.form.elements.deliveryFeeOverride.value = ''; Pos.feeUi(); Pos.update(); }
   if (e.target.name === 'phonePrefix') { Pos.matchPhone(); Pos.suggest(); }
   if (e.target.name === 'pickCustomer' && e.target.value) Pos.pickCustomer(e.target.value);
-});
-$('#saleForm').addEventListener('input', e => {
+}));
+[$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('input', e => {
   if (e.target.name === 'phone') { Pos.matchPhone(); Pos.suggest(); }
   Pos.update();
   Pos.syncQuick();
-});
-$('#saleForm').addEventListener('click', e => {
+}));
+[$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('click', e => {
   if (e.target.id === 'saveFee') return Pos.saveFee();
   const cu = e.target.closest('[data-cust]');
   if (cu) return Pos.pickCustomer(cu.dataset.cust);
+  if (e.target.id === 'changeCustomer') {
+    const f = $('#saleForm').elements;
+    f.phone.value = '';
+    Pos.editingCustomer = false;
+    Pos.matchPhone();
+    Pos.suggest();
+    Pos.update();
+    $('#posCustomer').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return f.phone.focus();
+  }
   if (e.target.id === 'editCustomer') {
     Pos.editingCustomer = !Pos.editingCustomer;
     Pos.matchPhone();
@@ -4065,10 +4127,11 @@ $('#saleForm').addEventListener('click', e => {
   if (q) Pos.quickPay(q.dataset.quick);
   const cq = e.target.closest('[data-cash]');
   if (cq) Pos.cashQuick(cq.dataset.cash);
-});
-$('#saleForm').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target.matches('.sheet-body input')) e.preventDefault();
-});
+  if (e.target.id === 'whoChange') { $('#checkoutModal').close(); showTab('pos'); $('#posCustomer').scrollIntoView({ block: 'start' }); $('#saleForm').elements.phone.focus(); }
+}));
+[$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('.sheet-body input, #posCustomer input')) e.preventDefault();
+}));
 $('#checkoutBtn').addEventListener('click', Pos.checkout);
 $('#saleForm').addEventListener('submit', Pos.invoice);
 $$('.ac').forEach(ac => {
