@@ -85,6 +85,11 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 #bpTable td,#bpTable th{white-space:nowrap}
 #bpTable td.name{white-space:normal;min-width:9rem}
 #bpTable tfoot td{font-weight:700;border-top:1.5px solid var(--line)}
+.inv-card{margin-bottom:14px}
+.inv-kpis{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));margin-bottom:4px}
+.inv-kpis .card:last-child{grid-column:auto}
+.inv-kpis small{display:block;color:var(--muted);font-size:.8125rem}
+.inv-kpis strong{font-variant-numeric:tabular-nums;white-space:nowrap}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -769,6 +774,13 @@ tr.void td:not(:last-child){text-decoration:line-through}
       </div>
     </div>
     <div class="kpis six" id="dashKpis"></div>
+    <details class="card history inv-card" open id="invCard">
+      <summary>Inventario valorizado</summary>
+      <div class="card-body">
+        <div class="kpis inv-kpis" id="invKpis"></div>
+        <p class="sync-note" id="invNote"></p>
+      </div>
+    </details>
     <div class="dash-grid">
       <details class="card history span" open>
         <summary id="daysTitle">Ventas netas por día</summary>
@@ -4666,6 +4678,39 @@ const niceMax = m => {
 const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
+// Descuento máximo por producto: tope de sus promos vigentes; si no tiene, tope de config (fallback 0)
+const maxDiscount = p => {
+  const lp = Number(p.listPrice) || 0;
+  const cfg = Math.min(1, Math.max(0, (Number(DB.config.maxDiscountPct) || 0) / 100));
+  const own = DB.promotions.filter(x => x.productId === p.id && Promos.state(x) === 'Vigente')
+    .map(x => (x.type === 'volume_pct' ? Number(x.value) / 100 : lp > 0 ? (lp - Number(x.value)) / lp : 0))
+    .filter(Number.isFinite).map(v => Math.min(1, Math.max(0, v)));
+  return own.length ? Math.max(...own) : cfg;
+};
+const Inventory = {
+  data() {
+    const items = DB.products.filter(p => (Number(p.stockUnits) || 0) > 0);
+    const sum = f => round2(items.reduce((t, p) => t + f(p), 0));
+    const units = items.reduce((t, p) => t + (Number(p.stockUnits) || 0), 0);
+    const cost = sum(p => p.stockUnits * (Number(p.avgCostUnit) || 0));
+    const gross = sum(p => p.stockUnits * (Number(p.listPrice) || 0));
+    const net = sum(p => p.stockUnits * (Number(p.listPrice) || 0) * (1 - maxDiscount(p)));
+    return { units, skus: items.length, cost, gross, net, withPromo: items.filter(p => maxDiscount(p) > 0).length };
+  },
+  render() {
+    const show = can('view_costs');
+    $('#invCard').hidden = !show;
+    if (!show) return;
+    const d = Inventory.data();
+    const pct = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : '—');
+    $('#invKpis').innerHTML = [
+      ['Costo', fmtMoney(d.cost), `${fmtNum(d.units)} uds · ${fmtNum(d.skus)} SKU`],
+      ['Venta bruta', fmtMoney(d.gross), `Margen ${fmtMoney(d.gross - d.cost)} · ${pct(d.gross - d.cost, d.gross)}`],
+      ['Venta con desc. máximo', fmtMoney(d.net), `Margen ${fmtMoney(d.net - d.cost)} · ${pct(d.net - d.cost, d.net)}`]
+    ].map(([k, v, sub]) => `<div class="card"><span>${k}</span><strong class="${v.startsWith('-') ? 'neg' : ''}">${v}</strong><small>${sub}</small></div>`).join('');
+    $('#invNote').textContent = `Descuento máximo: el mayor de las promos vigentes de cada producto (${fmtNum(d.withPromo)} con promo)${Number(DB.config.maxDiscountPct) > 0 ? `; sin promo se usa ${DB.config.maxDiscountPct}%` : '; sin promo, 0%'}.`;
+  }
+};
 const ByProduct = {
   rows() {
     const from = $('#bpFrom').value, to = $('#bpTo').value;
@@ -4734,6 +4779,7 @@ const Dashboard = {
 
   render() {
     ByProduct.render();
+    Inventory.render();
     if (DB.sales.some(x => x.commissionSettled !== true && x.commissionSettled !== false || !Number.isFinite(x.netBase) || (x.commissionSettled === false && live(x) && !(Number(x.commissionAmount) > 0) && calcCommission(x, ruleSource(x, DB.config)).commissionAmount > 0))) {
       const fixedRef = { n: 0 };
       commitState({ action: 'system', patch: () => { fixedRef.n = repairCommissions(DB); }, affected: ['commissions', 'sales'] });
