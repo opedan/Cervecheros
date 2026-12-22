@@ -157,7 +157,7 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .sv-foot select{min-height:36px}
 @media (max-width:859px){.sv-filters{grid-template-columns:1fr 1fr}.sv-filters input[type=search]{grid-column:1/-1}.sv-table .acts .btn:not(.k){display:none}}
 /* Detalle de factura como drawer lateral */
-#saleModal{margin:0 0 0 auto;width:min(560px,100vw);height:100dvh;max-height:100dvh;border-radius:0;display:none;flex-direction:column}
+#saleModal{margin:0 0 0 auto;width:min(560px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;display:none;flex-direction:column}
 #saleModal[open]{display:flex}
 #saleModal .modal-body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 #saleModal::backdrop{background:rgb(8 24 20 / .35)}
@@ -168,6 +168,18 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .cust-suggest b.addr-hit{font-weight:700}
 .cust-suggest button>span{display:grid;min-width:0}
 .cust-suggest button>span small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#custModal.full-view{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;display:none;flex-direction:column}
+#custModal.full-view[open]{display:flex}
+#custModal.full-view>.modal-body{display:block;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+dialog.modal.drawer{margin:0 0 0 auto;width:min(480px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;display:none;flex-direction:column}
+dialog.modal.drawer[open]{display:flex}
+.modal.drawer form{display:flex;flex-direction:column;flex:1;min-height:0}
+.modal.drawer .modal-body{flex:1;min-height:0;overflow-y:auto;display:grid;gap:10px;align-content:start}
+#custTable td.txt small{display:block;color:var(--muted);font-size:.75rem}
+#custModal .cust-filters{margin-bottom:12px}
+#custModal .cust-filters .btn{min-height:44px}
+#custTable td.acts{position:sticky;right:0;background:var(--surface,#fff);white-space:nowrap}
+#custTable th.acts{position:sticky;right:0;background:var(--bg)}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -1236,7 +1248,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
 </dialog>
 
-<dialog class="modal sheet wide" id="custModal" aria-labelledby="custTitle">
+<dialog class="modal sheet wide full-view" id="custModal" aria-labelledby="custTitle">
   <div class="modal-head">
     <h2 id="custTitle">Clientes</h2>
     <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -1253,6 +1265,24 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div id="custDetail" hidden></div>
     <div class="table-wrap"><table class="table compact report-table" id="custTable"></table></div>
   </div>
+</dialog>
+
+<dialog class="modal drawer" id="editCustModal" aria-labelledby="editCustTitle">
+  <div class="modal-head">
+    <h2 id="editCustTitle">Editar cliente</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <form id="editCustForm" novalidate>
+    <div class="modal-body">
+      <input type="hidden" name="id">
+      <label class="field">Nombre<input name="name" maxlength="60" autocomplete="off" autocapitalize="words" required></label>
+      <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" inputmode="tel" maxlength="20" autocomplete="off" required></span></label>
+      <input type="hidden" name="address"><div class="addr" data-addr></div>
+      <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
+      <p class="sync-note" id="editCustLegacy" hidden></p>
+    </div>
+    <div class="modal-foot doc-actions"><button class="btn primary" id="editCustSave">Guardar cambios</button></div>
+  </form>
 </dialog>
 
 <dialog class="modal" id="newCustModal" aria-labelledby="newCustTitle">
@@ -2899,8 +2929,11 @@ const Addr = {
     take(/\bq(?:uartier)?\s*[-.:#]?\s*(\d{1,2})\b/i, m => { o.q = String(Number(m[1])); });
     take(/\bpol(?:[ií]gono)?\.?\s*[-.:#]?\s*([a-z0-9]{1,6})\b/i, m => { o.pol = m[1].toUpperCase(); });
     take(/\b(?:casa|cs)\s*[-.:#]?\s*(\d{1,5})\b|#\s*(\d{1,5})\b/i, m => { o.casa = m[1] ?? m[2]; });
-    const left = rest.replace(/[·,;|\-–]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (left && !o.ref) o.ref = left;
+    // Lo no reconocido nunca se descarta: se suma a la Referencia (o la forma si no había)
+    const left = rest.replace(/[·|]+/g, ' ').replace(/\s*,\s*(,\s*)+/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,;.\-–]+|[\s,;\-–]+$/g, '').trim();
+    // Formato no residencial (sin etapa/quartier/polígono): se conserva el texto original completo en Referencia
+    if (!o.etapa && !o.q && !o.pol && left) return { etapa: '', q: '', pol: '', casa: '', ref: t.replace(/^\s*ref(?:erencia)?\s*[:.]\s*/i, '') };
+    if (left) o.ref = o.ref ? `${left} · ${o.ref}` : left;
     return o;
   },
   serialize: o => [o.etapa, o.q && `Q${o.q}`, o.pol && `Pol ${o.pol}`, o.casa && `Casa ${o.casa}`, o.ref && `Ref: ${o.ref}`].filter(Boolean).join(' · '),
@@ -2944,7 +2977,7 @@ const Addr = {
       Addr.render(root, o);
       write();
     });
-    hidden.form?.addEventListener('reset', () => setTimeout(() => { hidden.value = ''; }, 0));
+    hidden.form?.addEventListener('reset', () => { hidden.value = ''; });
     Addr.render(root, Addr.parse(hidden.value));
   }
 };
@@ -5228,8 +5261,8 @@ const Customers = {
     const rows = Customers.rows();
     const tot = round2(rows.reduce((t, r) => t + r.total, 0)), orders = rows.reduce((t, r) => t + r.orders, 0);
     $('#custKpis').innerHTML = [['Clientes con compras', fmtNum(rows.filter(r => r.orders).length)], ['Pedidos', fmtNum(orders)], ['Total', fmtMoney(tot)], ['Ticket promedio', fmtMoney(orders ? tot / orders : 0)]].map(([k, v]) => `<div class="card"><span>${k}</span><strong>${v}</strong></div>`).join('');
-    $('#custTable').innerHTML = rows.length ? `<thead><tr><th>Cliente</th><th>Teléfono</th><th class="num">Pedidos</th><th class="num">Total</th><th class="num">Saldo</th><th>Última compra</th></tr></thead>
-      <tbody>${rows.map(r => `<tr data-cust-row="${esc(r.c.id)}" aria-selected="${r.c.id === Customers.sel}"><td class="txt">${esc(r.c.name || 'Sin nombre')}</td><td>${esc(r.c.phone || '')}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.total)}</td><td class="num ${r.balance > 0 ? 'neg' : ''}">${fmtMoney(r.balance)}</td><td>${r.last ? fmtDate(r.last) : '—'}</td></tr>`).join('')}</tbody>`
+    $('#custTable').innerHTML = rows.length ? `<thead><tr><th>Cliente</th><th>Teléfono</th><th class="num">Pedidos</th><th class="num">Total</th><th class="num">Saldo</th><th>Última compra</th><th class="acts"></th></tr></thead>
+      <tbody>${rows.map(r => `<tr data-cust-row="${esc(r.c.id)}" aria-selected="${r.c.id === Customers.sel}"><td class="txt">${esc(r.c.name || 'Sin nombre')}${r.c.address ? `<small>${esc(Addr.serialize(Addr.parse(r.c.address)))}</small>` : ''}</td><td>${esc(r.c.phone || '')}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.total)}</td><td class="num ${r.balance > 0 ? 'neg' : ''}">${fmtMoney(r.balance)}</td><td>${r.last ? fmtDate(r.last) : '—'}</td><td class="acts"><button type="button" class="btn sm" data-cust-edit="${esc(r.c.id)}">Editar</button></td></tr>`).join('')}</tbody>`
       : `<tbody><tr><td>${emptyState('Sin clientes', 'Nadie coincide con la búsqueda o el periodo.')}</td></tr></tbody>`;
     Customers.detail();
   },
@@ -5243,6 +5276,49 @@ const Customers = {
     $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small></div>
       <div class="btn-row"><button type="button" class="btn primary" data-cust-pos>Usar en POS</button><button type="button" class="btn" data-cust-copy>Copiar</button><button type="button" class="btn" data-cust-export>Exportar</button></div></header>
       ${sales.length ? `<div class="table-wrap"><table class="table compact report-table"><thead><tr><th>Folio</th><th>Fecha</th><th class="num">Uds</th><th class="num">Total</th><th class="num">Saldo</th><th>Estado</th></tr></thead><tbody>${sales.map(s => `<tr data-sale-open="${esc(s.id)}"><td>${esc(Sales.number(s))}</td><td>${fmtDate(s.date)}</td><td class="num">${fmtNum(DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0))}</td><td class="num">${fmtMoney(s.total)}</td><td class="num">${fmtMoney(s.balanceDue)}</td><td>${esc(STATUS[s.status] ?? s.status)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sync-note">Sin compras en este periodo.</p>'}`;
+  },
+  edit(id) {
+    if (!guard('sell')) return;
+    const c = DB.customers.find(x => x.id === id);
+    if (!c) return;
+    const f = $('#editCustForm').elements;
+    $('#editCustForm').reset();
+    f.id.value = c.id;
+    f.name.value = c.name || '';
+    Phone.fill(f, c.phone);
+    f.address.value = c.address || '';
+    f.notes.value = c.notes || '';
+    const o = Addr.parse(c.address);
+    $('#editCustLegacy').hidden = !c.address || Addr.serialize(o) === String(c.address).trim();
+    $('#editCustLegacy').textContent = `Dirección original: «${c.address}». Se acomodó en los campos; lo que no se reconoció quedó en Referencia.`;
+    $('#editCustTitle').textContent = `Editar · ${c.name || c.phone}`;
+    $('#editCustModal').showModal();
+  },
+  saveEdit(e) {
+    e.preventDefault();
+    const f = $('#editCustForm').elements;
+    const old = DB.customers.find(x => x.id === f.id.value);
+    if (!old) return;
+    const name = f.name.value.trim().replace(/\s+/g, ' ');
+    const phone = Phone.compose(f);
+    if (!name) { f.name.focus(); return toast('Escribe el nombre', 'error'); }
+    if (normPhone(phone).length < 7) { f.phone.focus(); return toast('Escribe un teléfono válido', 'error'); }
+    const dup = DB.customers.find(x => x.id !== old.id && phoneKey(x.phone) === phoneKey(phone));
+    if (dup) return toast(`Ese teléfono ya es de ${dup.name}`, 'error');
+    const next = { ...old, name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
+    const changed = ['name', 'phone', 'address', 'notes'].filter(k => String(old[k] ?? '') !== String(next[k] ?? ''));
+    if (!changed.length) { $('#editCustModal').close(); return toast('Sin cambios'); }
+    if (!commitState({
+      action: 'sell',
+      patch: () => { DB.customers = DB.customers.map(x => x.id === old.id ? next : x); },
+      audit: [audit('customers', old.id, 'update', changed.map(k => `${k}: ${old[k] || '—'} → ${next[k] || '—'}`).join(' · '))],
+      sync: [['save', 'customers', old.id]],
+      affected: ['pos']
+    })) return;
+    $('#editCustModal').close();
+    Customers.render();
+    if (Pos.matchedId === old.id) Pos.pickCustomer(old.id);
+    toast('Cliente actualizado');
   },
   periodText() { const [f, t] = Customers.range(); return f || t ? `${fmtDate(f) || '…'} – ${fmtDate(t) || '…'}` : 'Todo'; },
   lines(c) {
@@ -5262,6 +5338,7 @@ const Customers = {
 };
 $$('[data-addr]').forEach(root => Addr.mount(root, root.previousElementSibling));
 $('#openCustomers').addEventListener('click', Customers.open);
+$('#editCustForm').addEventListener('submit', Customers.saveEdit);
 $('#newCustForm').addEventListener('submit', Pos.saveNewCustomer);
 $('#custExport').addEventListener('click', () => {
   const rows = Customers.rows();
@@ -5272,6 +5349,8 @@ $('#custExport').addEventListener('click', () => {
 ['#custQ', '#custPeriod', '#custFrom', '#custTo'].forEach(id => $(id).addEventListener('input', Customers.render));
 $('#custPeriod').addEventListener('change', Customers.render);
 $('#custModal').addEventListener('click', e => {
+  const ed = e.target.closest('[data-cust-edit]');
+  if (ed) return Customers.edit(ed.dataset.custEdit);
   const row = e.target.closest('[data-cust-row]');
   if (row) { Customers.sel = Customers.sel === row.dataset.custRow ? '' : row.dataset.custRow; return Customers.render(); }
   const c = DB.customers.find(x => x.id === Customers.sel);
