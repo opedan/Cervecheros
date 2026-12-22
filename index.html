@@ -180,6 +180,21 @@ dialog.modal.drawer[open]{display:flex}
 #custModal .cust-filters .btn{min-height:44px}
 #custTable td.acts{position:sticky;right:0;background:var(--surface,#fff);white-space:nowrap}
 #custTable th.acts{position:sticky;right:0;background:var(--bg)}
+.res-sku{border:1px solid var(--line);border-radius:10px;padding:0 10px;margin-bottom:12px}
+.res-sku summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
+.res-sku-f{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-bottom:8px}
+.res-sku-t{width:100%;border-collapse:collapse;font-size:.9rem}
+.res-sku-t th,.res-sku-t td{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+.res-sku-t .r{text-align:right;white-space:nowrap}
+.res-sku-t tfoot td{font-weight:700;border-bottom:0}
+@media(max-width:859px){.res-sku-f{grid-template-columns:1fr 1fr}.res-sku-f input{grid-column:1/-1}}
+.sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
+.sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
+.sku-ex-q{width:100%;margin:0 0 6px}
+.sku-ex-list{display:grid;gap:4px;max-height:220px;overflow-y:auto;padding-bottom:8px}
+.sku-ex-list label{display:flex;align-items:center;gap:8px;min-height:40px}
+.sku-ex-list label span{flex:1;min-width:0}
+.sku-ex-list small{color:var(--muted)}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -1142,6 +1157,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
             <label class="field">Valor<input type="number" name="discValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
           </div>
           <p class="sync-note">No se acumula: aplica solo a productos sin promo ni descuento propio.</p>
+          <details class="sku-ex" id="posExcl"><summary>Excluir SKUs del descuento <span class="badge" id="posExclN">0</span></summary><input type="search" class="sku-ex-q" data-exq="pos" placeholder="Buscar SKU o producto" autocomplete="off"><div class="sku-ex-list" id="posExclList"></div></details>
           <label class="field">Descuento adicional en cascada (%)<input type="number" name="cascadePct" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0"><small>Se aplica sobre el total ya calculado (con promos y descuentos). No incluye el envío.</small></label>
           <div class="res-note" id="resNote" hidden></div>
           <div class="quick-pay" id="quickPay" role="group" aria-label="Cobro rápido">
@@ -1332,6 +1348,10 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <select id="resStatus" aria-label="Estado"><option value="open">Abiertas</option><option value="converted">Convertidas</option><option value="cancelled">Canceladas</option><option value="">Todas</option></select>
       <button type="button" class="btn primary" id="resNew">Nueva reserva</button>
     </div>
+    <details class="res-sku" id="resSku" open><summary>Apartado por SKU <span class="badge" id="resSkuN">0</span></summary>
+      <div class="filters res-sku-f"><input type="search" id="resSkuQ" placeholder="Buscar SKU o producto" autocomplete="off"><select id="resSkuSort" aria-label="Ordenar"><option value="sku">SKU</option><option value="units">Unidades (mayor)</option></select><button type="button" class="btn" id="resSkuDl">Descargar cuadrito</button></div>
+      <div class="table-wrap"><table class="res-sku-t"><thead><tr><th>SKU</th><th>Producto</th><th class="r">Reservas</th><th class="r">Unidades</th><th class="r">Subtotal</th></tr></thead><tbody id="resSkuBody"></tbody><tfoot id="resSkuFoot"></tfoot></table></div>
+    </details>
     <div id="resList"></div>
   </div>
 </dialog>
@@ -1355,6 +1375,11 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <label class="field">Fecha de entrega<input type="date" name="deliveryDate"></label>
         <label class="field">Envío<select name="resDelivery"></select></label>
       </div>
+      <div class="pair">
+        <label class="field">Descuento<select name="resDiscType"><option value="none">Sin descuento</option><option value="pct">Porcentaje (%)</option><option value="amount">Monto ($)</option></select></label>
+        <label class="field">Valor<input type="number" name="resDiscValue" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <details class="sku-ex" id="resExcl"><summary>Excluir SKUs del descuento <span class="badge" id="resExclN">0</span></summary><input type="search" class="sku-ex-q" data-exq="res" placeholder="Buscar SKU o producto" autocomplete="off"><div class="sku-ex-list" id="resExclList"></div></details>
       <label class="field" id="resFeeWrap">Tarifa de envío (opcional)<input type="number" name="resFee" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
       <div class="res-add">
         <label class="field">Producto<select name="pick"></select></label>
@@ -3629,8 +3654,9 @@ const Pos = {
     return lines;
   },
   general(lines, type, v) {
-    const elig = lines.filter(c => !c.promoDiscAmount && !c.manualDiscAmount && c.net > 0);
+    const elig = lines.filter(c => !c.promoDiscAmount && !c.manualDiscAmount && c.net > 0 && !Pos.excluded.has(c.product.sku));
     const base = round2(elig.reduce((t, c) => t + c.net, 0));
+    Pos.eligibleSubtotal = base;
     if (!base) return;
     const target = type === 'pct' ? null : Math.min(round2(v), base);
     let left = target;
@@ -3641,6 +3667,8 @@ const Pos = {
       c.belowCost = c.net / Pos.cart[lines.indexOf(c)].qty < c.product.avgCostUnit - 1e-9;
     });
   },
+  excluded: new Set(),
+  eligibleSubtotal: 0,
   deposit: () => (Pos.res ? Math.min(Pos.res.deposit, Pos.totals().total) : 0),
   toCollect: () => round2(Math.max(0, Pos.totals().total - Pos.deposit())),
 
@@ -3661,7 +3689,8 @@ const Pos = {
 
   render() {
     Pos.cart = Pos.cart.filter(l => Pos.product(l.productId)?.active);
-    if (!Pos.cart.length) Pos.res = null;
+    if (!Pos.cart.length) { Pos.res = null; Pos.excluded = new Set(); }
+    Pos.excluded = new Set([...Pos.excluded].filter(k => Pos.cart.some(l => Pos.product(l.productId)?.sku === k)));
     const dm = $('#saleForm').elements.deliveryMethodId;
     const curDm = dm.value;
     const opts = Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('');
@@ -3770,8 +3799,9 @@ const Pos = {
     const rows = Sales.totalRows(t);
     $('#saleTotals').innerHTML = rows;
     $('#saleTotals').hidden = !Pos.cart.length;
+    SkuExclude.render('pos', Pos.cart.map(l => { const p = Pos.product(l.productId); return p && { sku: p.sku, name: p.name, amount: round2(p.listPrice * l.qty) }; }).filter(Boolean), Pos.excluded);
     const dep = Pos.deposit();
-    $('#checkoutTotals').innerHTML = rows + (dep ? `<div><dt>Adelanto ${esc(Pos.res.code)}</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>A cobrar</dt><dd>${fmtMoney(Pos.toCollect())}</dd></div>` : '');
+    $('#checkoutTotals').innerHTML = rows.replace('<dt>Descuento</dt>', Pos.excluded.size && Number($('#saleForm').elements.discValue.value) > 0 && $('#saleForm').elements.discType.value !== 'none' ? `<dt>${esc(SkuExclude.label('Descuento', [...Pos.excluded]))}</dt>` : '<dt>Descuento</dt>') + (dep ? `<div><dt>Adelanto ${esc(Pos.res.code)}</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>A cobrar</dt><dd>${fmtMoney(Pos.toCollect())}</dd></div>` : '');
     $('#resNote').hidden = !Pos.res;
     if (Pos.res) $('#resNote').innerHTML = `<span>Reserva <b class="nw">${esc(Pos.res.code)}</b> · adelanto <b class="nw">${fmtMoney(Pos.res.deposit)}</b></span><button type="button" class="btn" data-unres>Quitar</button>`;
     $('#saleForm').elements.payAmount.max = t.total;
@@ -4123,7 +4153,7 @@ const Pos = {
     const payment = round2(paidTotal - deposit) > 0 && { id: uid(), saleId: sale.id, method: f.payMethod.value, amount: round2(paidTotal - deposit), reference: '', paidAt: payDate };
     const depositPay = deposit > 0 && { id: uid(), saleId: sale.id, method: res.depositMethod || f.payMethod.value, amount: deposit, reference: `Adelanto ${res.code}`, paidAt: res.depositAt || today() };
     const casc = Number(f.cascadePct.value) > 0 ? ` · cascada ${Number(f.cascadePct.value)}%` : '';
-    const genDisc = f.discType.value !== 'none' && Number(f.discValue.value) > 0 ? ` · desc. general ${f.discType.value === 'pct' ? `${Number(f.discValue.value)}%` : fmtMoney(Number(f.discValue.value))}` : '';
+    const genDisc = f.discType.value !== 'none' && Number(f.discValue.value) > 0 ? ` · desc. general ${f.discType.value === 'pct' ? `${Number(f.discValue.value)}%` : fmtMoney(Number(f.discValue.value))} sobre ${fmtMoney(Pos.eligibleSubtotal)}${Pos.excluded.size ? ` · excl. SKUs: ${[...Pos.excluded].join(', ')}` : ''}` : '';
     const priced = Pos.lines();
     const items = Pos.cart.map((l, i) => {
       const c = priced[i];
@@ -4156,6 +4186,7 @@ const Pos = {
     })) return;
     Pos.cart = [];
     Pos.res = null;
+    Pos.excluded = new Set();
     const method = f.payMethod.value;
     $('#saleForm').reset();
     Phone.fill($('#saleForm').elements);
@@ -4176,11 +4207,80 @@ const Pos = {
 
 /* ===== Reservas ===== */
 const RES_STATUS = { open: 'Abierta', converted: 'Convertida', cancelled: 'Cancelada' };
+// Exclusión de SKUs del descuento general (no crea promos; solo filtra la base elegible)
+const SkuExclude = {
+  render(pre, rows, set) {
+    const key = rows.map(x => x.sku).join('|') + '#' + [...set].join('|');
+    const list = $(`#${pre}ExclList`);
+    $(`#${pre}ExclN`).textContent = set.size;
+    $(`#${pre}Excl`).hidden = !rows.length;
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    const q = norm($(`#${pre}Excl .sku-ex-q`).value);
+    list.innerHTML = rows.filter(x => !q || norm(`${x.sku} ${x.name}`).includes(q)).map(x => `<label><input type="checkbox" data-exsku="${esc(x.sku)}"${set.has(x.sku) ? ' checked' : ''}><span>${esc(x.name)} <small>${esc(x.sku)}</small></span><small>${fmtMoney(x.amount)}</small></label>`).join('') || '<p class="sync-note">Sin coincidencias.</p>';
+  },
+  label: (base, skus) => (skus?.length ? `${base} (excl. ${skus.join(', ')})` : base)
+};
+const discAmount = (base, type, value) => {
+  const v = Number(value) || 0;
+  if (!(base > 0) || !(v > 0) || type === 'none') return 0;
+  return type === 'pct' ? round2(base * Math.min(v, 100) / 100) : Math.min(round2(v), round2(base));
+};
+// Consolidado en memoria de unidades apartadas (no se persiste ni sincroniza)
+const ResSku = {
+  rows() {
+    const st = $('#resStatus').value;
+    const m = new Map();
+    DB.reservations.filter(r => r.status !== 'cancelled' && (!st || r.status === st)).forEach(r => {
+      const seen = new Set();
+      Reservas.items(r).forEach(i => {
+        const p = Pos.product(i.productId);
+        const sku = p?.sku ?? i.sku ?? i.productId;
+        const o = m.get(sku) ?? { sku, name: p?.name ?? i.name ?? '', res: 0, units: 0, sub: 0 };
+        if (!seen.has(sku)) { o.res++; seen.add(sku); }
+        o.units += Number(i.qty) || 0;
+        o.sub = round2(o.sub + (Number(i.qty) || 0) * (p?.listPrice ?? 0));
+        m.set(sku, o);
+      });
+    });
+    const q = norm($('#resSkuQ').value);
+    const out = [...m.values()].filter(o => !q || norm(`${o.sku} ${o.name}`).includes(q));
+    return $('#resSkuSort').value === 'units' ? out.sort((a, b) => b.units - a.units || String(a.sku).localeCompare(String(b.sku), 'es', { numeric: true })) : out.sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'es', { numeric: true }));
+  },
+  render() {
+    const rows = ResSku.rows();
+    $('#resSkuN').textContent = rows.length;
+    $('#resSkuBody').innerHTML = rows.map(o => `<tr><td>${esc(o.sku)}</td><td>${esc(o.name)}</td><td class="r">${fmtNum(o.res)}</td><td class="r">${fmtNum(o.units)}</td><td class="r">${fmtMoney(o.sub)}</td></tr>`).join('') || '<tr><td colspan="5">Sin unidades apartadas.</td></tr>';
+    $('#resSkuFoot').innerHTML = rows.length ? `<tr><td colspan="3">Total</td><td class="r">${fmtNum(rows.reduce((t, o) => t + o.units, 0))}</td><td class="r">${fmtMoney(rows.reduce((t, o) => t + o.sub, 0))}</td></tr>` : '';
+  },
+  download() {
+    const rows = ResSku.rows();
+    exportBook('apartado-por-sku', [['Estado', $('#resStatus').selectedOptions[0].text], ['SKUs', rows.length], ['Unidades apartadas', rows.reduce((t, o) => t + o.units, 0)], ['Subtotal apartado', round2(rows.reduce((t, o) => t + o.sub, 0))]],
+      rows.map(o => ({ SKU: o.sku, Producto: o.name, Reservas: o.res, 'Unidades apartadas': o.units, 'Subtotal apartado': o.sub })));
+  }
+};
 const Reservas = {
   draft: [],
   editing: null,
   raw: r => { try { return Array.isArray(r.items) ? r.items : JSON.parse(r.items || '[]'); } catch { return []; } },
-  items: r => Reservas.raw(r).filter(i => i.kind !== 'delivery'),
+  items: r => Reservas.raw(r).filter(i => !i.kind),
+  // Descuento guardado dentro del JSON de items (sin columnas nuevas en el Sheet)
+  discount: r => Reservas.raw(r).find(i => i.kind === 'discount') ?? null,
+  excluded: new Set(),
+  totals(lines, ship, disc) {
+    const subtotal = Reservas.est(lines);
+    const ex = new Set(disc?.excludedSkus ?? []);
+    const eligibleSubtotal = Reservas.est(lines.filter(i => !ex.has(Pos.product(i.productId)?.sku)));
+    const discountAmount = disc ? discAmount(eligibleSubtotal, disc.discountType, disc.discountValue) : 0;
+    const fee = ship?.fee ?? 0;
+    const total = round2(Math.max(0, subtotal - discountAmount) + fee);
+    return { subtotal, eligibleSubtotal, discountAmount, fee, total };
+  },
+  discForm() {
+    const f = $('#resForm').elements;
+    const t = f.resDiscType.value, v = Number(f.resDiscValue.value) || 0;
+    return t !== 'none' && v > 0 ? { kind: 'discount', discountType: t, discountValue: t === 'pct' ? Math.min(v, 100) : round2(v), excludedSkus: [...Reservas.excluded] } : null;
+  },
   delivery: r => Reservas.raw(r).find(i => i.kind === 'delivery') ?? null,
   custId: '',
   // Envío de la reserva con el mismo motor del POS (método + tarifa; override manual opcional)
@@ -4218,15 +4318,18 @@ const Reservas = {
     $('#resModal').showModal();
   },
   render() {
+    ResSku.render();
     const st = $('#resStatus').value;
     const list = DB.reservations.filter(r => !st || r.status === st).sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)));
     $('#resList').innerHTML = list.length ? list.map(r => {
       const items = Reservas.items(r);
-      const est = round2(Reservas.est(items) + (Reservas.delivery(r)?.fee ?? 0));
+      const tr = Reservas.totals(items, Reservas.delivery(r), Reservas.discount(r));
+      const est = tr.total;
       return `<article class="res-card">
         <header><b>${esc(r.code)} · ${esc(r.customerName || r.phone || 'Sin nombre')}</b><span class="badge ${r.status === 'open' ? 'promo' : r.status === 'converted' ? 'ok' : 'bad'}">${RES_STATUS[r.status]}</span></header>
         <small>Entrega <span class="nw">${r.deliveryDate ? fmtDate(r.deliveryDate) : 'sin fecha'}</span>${r.phone ? ` · <span class="nw">${esc(r.phone)}</span>` : ''}</small>
         <small>${items.map(i => `${fmtNum(i.qty)} × ${esc(Pos.product(i.productId)?.name ?? i.name)}`).join(' · ')}</small>
+        ${tr.discountAmount ? `<small>Descuento <b>−${fmtMoney(tr.discountAmount)}</b>${Reservas.discount(r).discountType === 'pct' ? ` (${Reservas.discount(r).discountValue}%)` : ''}${Reservas.discount(r).excludedSkus?.length ? ` · excl. ${esc(Reservas.discount(r).excludedSkus.join(', '))}` : ''}</small>` : ''}
         <small>Estimado <b>${fmtMoney(est)}</b> · Adelanto <b>${fmtMoney(r.deposit)}</b> · Saldo est. <b>${fmtMoney(Math.max(0, est - r.deposit))}</b></small>
         ${r.status === 'open' ? `<div class="acts"><button type="button" class="btn primary" data-res-convert="${esc(r.id)}">Convertir a venta</button><button type="button" class="btn" data-res-edit="${esc(r.id)}">Editar</button><button type="button" class="btn" data-res-cancel="${esc(r.id)}">Cancelar</button></div>` : ''}
         <div class="acts"><button type="button" class="btn" data-res-doc="${esc(r.id)}">PDF</button><button type="button" class="btn" data-res-ticket="${esc(r.id)}">Ticket</button><button type="button" class="btn" data-res-share="${esc(r.id)}">Compartir</button><button type="button" class="btn" data-res-wa="${esc(r.id)}">WhatsApp</button></div>
@@ -4245,6 +4348,11 @@ const Reservas = {
     f.resDelivery.innerHTML = (Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('')) || '<option value="">Retiro · $0.00</option>';
     f.resDelivery.value = del?.methodId && Delivery.get(del.methodId) ? del.methodId : Delivery.def()?.id ?? '';
     f.resFee.value = del?.override ? del.fee : '';
+    const dsc = r ? Reservas.discount(r) : null;
+    f.resDiscType.value = dsc?.discountType ?? 'none';
+    Reservas.excluded = new Set(dsc?.excludedSkus ?? []);
+    $('#resExcl .sku-ex-q').value = '';
+    f.resDiscValue.value = dsc ? dsc.discountValue : '';
     $('#resFeeWrap').hidden = !can('manage_delivery');
     Phone.fill(f, r?.phone);
     f.name.value = r?.customerName ?? '';
@@ -4265,12 +4373,14 @@ const Reservas = {
   },
   preview() {
     const f = $('#resForm').elements;
-    const est = Reservas.est(Reservas.draft);
     const sh = Reservas.ship();
-    const fee = sh?.fee ?? 0;
+    const disc = Reservas.discForm();
+    const t = Reservas.totals(Reservas.draft, sh, disc);
     const dep = round2(Number(f.deposit.value) || 0);
     f.resFee.placeholder = (Delivery.get(f.resDelivery.value)?.fee ?? 0).toFixed(2);
-    $('#resPreview').innerHTML = `<div><dt>Productos (precio de lista)</dt><dd>${fmtMoney(est)}</dd></div><div><dt>Envío · ${esc(sh?.name ?? 'Retiro')}</dt><dd>${fmtMoney(fee)}</dd></div><div><dt>Total estimado</dt><dd>${fmtMoney(est + fee)}</dd></div><div><dt>Adelanto</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>Saldo estimado</dt><dd>${fmtMoney(Math.max(0, est + fee - dep))}</dd></div>`;
+    Reservas.excluded = new Set([...Reservas.excluded].filter(k => Reservas.draft.some(i => Pos.product(i.productId)?.sku === k)));
+    SkuExclude.render('res', Reservas.draft.map(i => { const p = Pos.product(i.productId); return p && { sku: p.sku, name: p.name, amount: round2(p.listPrice * i.qty) }; }).filter(Boolean), Reservas.excluded);
+    $('#resPreview').innerHTML = `<div><dt>Productos (precio de lista)</dt><dd>${fmtMoney(t.subtotal)}</dd></div>${t.discountAmount ? `<div><dt>${esc(SkuExclude.label(`Descuento${disc.discountType === 'pct' ? ` ${disc.discountValue}%` : ''}`, disc.excludedSkus))}</dt><dd>−${fmtMoney(t.discountAmount)}</dd></div>` : ''}<div><dt>Envío · ${esc(sh?.name ?? 'Retiro')}</dt><dd>${fmtMoney(t.fee)}</dd></div><div><dt>Total estimado</dt><dd>${fmtMoney(t.total)}</dd></div><div><dt>Adelanto</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>Saldo estimado</dt><dd>${fmtMoney(Math.max(0, t.total - dep))}</dd></div>`;
   },
   add() {
     const f = $('#resForm').elements;
@@ -4294,7 +4404,12 @@ const Reservas = {
     const old = DB.reservations.find(x => x.id === Reservas.editing);
     const lines = Reservas.draft.map(i => ({ productId: i.productId, name: Pos.product(i.productId)?.name ?? i.name, qty: Math.floor(Number(i.qty)) }));
     const sh = Reservas.ship();
-    const items = sh ? [...lines, sh] : lines;
+    const dv = f.resDiscValue.value.trim();
+    if (f.resDiscType.value !== 'none' && (dv === '' || !(Number(dv) >= 0) || (f.resDiscType.value === 'pct' && Number(dv) > 100))) { f.resDiscValue.focus(); return toast('Descuento inválido', 'error'); }
+    const df = Reservas.discForm();
+    const tt = Reservas.totals(lines, sh, df);
+    const disc = df && tt.discountAmount ? { ...df, eligibleSubtotal: tt.eligibleSubtotal, discountAmount: tt.discountAmount } : null;
+    const items = [...lines, ...(sh ? [sh] : []), ...(disc ? [disc] : [])];
     const now = new Date().toISOString();
     // Upsert del cliente por teléfono canónico (mismo id si ya existe; nunca duplica)
     const address = f.address.value.trim();
@@ -4307,7 +4422,7 @@ const Reservas = {
     const rec = {
       ...(old ?? { id: uid(), code: nextFolio('R', DB.reservations, 'code', 4), devicePrefix: Device.prefix, status: 'open', saleId: '', createdAt: now, clientTxId: uid(), ...actor() }),
       customerId: cust?.id ?? Reservas.custId ?? '', customerName: name, phone, address, deliveryDate: f.deliveryDate.value,
-      items, estTotal: round2(Reservas.est(lines) + (sh?.fee ?? 0)), deposit: round2(dep), depositMethod: f.depositMethod.value, notes: f.notes.value.trim(), updatedAt: now, syncStatus: 'pending_sync'
+      items, estTotal: tt.total, deposit: round2(dep), depositMethod: f.depositMethod.value, notes: f.notes.value.trim(), updatedAt: now, syncStatus: 'pending_sync'
     };
     if (!commitState({
       action: 'sell',
@@ -4367,6 +4482,10 @@ const Reservas = {
     const del = Reservas.delivery(r);
     if (del && Delivery.get(del.methodId)) f.deliveryMethodId.value = del.methodId;
     f.deliveryFeeOverride.value = del?.override && can('manage_delivery') ? del.fee : '';
+    const dsc = Reservas.discount(r);
+    f.discType.value = dsc?.discountType ?? 'none';
+    f.discValue.value = dsc ? dsc.discountValue : '';
+    Pos.excluded = new Set(dsc?.excludedSkus ?? []);
     Pos.feeUi();
     Pos.matchPhone();
     if (!f.name.value) f.name.value = r.customerName;
@@ -4377,6 +4496,9 @@ const Reservas = {
 };
 $('#openRes').addEventListener('click', Reservas.open);
 $('#resStatus').addEventListener('change', Reservas.render);
+$('#resSkuQ').addEventListener('input', ResSku.render);
+$('#resSkuSort').addEventListener('change', ResSku.render);
+$('#resSkuDl').addEventListener('click', ResSku.download);
 $('#resNew').addEventListener('click', () => Reservas.form());
 $('#resAddLine').addEventListener('click', Reservas.add);
 $('#resForm').addEventListener('submit', Reservas.save);
@@ -4391,13 +4513,27 @@ $('#resForm').addEventListener('input', e => {
   Reservas.preview();
 });
 $('#resCustQ').addEventListener('input', Reservas.suggest);
+document.addEventListener('change', e => {
+  const sku = e.target.dataset?.exsku;
+  if (sku === undefined) return;
+  const inPos = !!e.target.closest('#posExcl');
+  const set = inPos ? Pos.excluded : Reservas.excluded;
+  e.target.checked ? set.add(sku) : set.delete(sku);
+  if (inPos) { Pos.update(); Pos.syncQuick(); } else Reservas.preview();
+});
+document.addEventListener('input', e => {
+  const pre = e.target.dataset?.exq;
+  if (!pre) return;
+  $(`#${pre}ExclList`).dataset.key = '';
+  pre === 'pos' ? Pos.update() : Reservas.preview();
+});
 $('#resNewCust').addEventListener('click', () => Pos.newCustomer($('#resCustQ').value || Phone.compose($('#resForm').elements), Reservas.pick));
 $('#resCustSuggest').addEventListener('click', e => {
   const b = e.target.closest('[data-res-cust]');
   if (b) return Reservas.pick(b.dataset.resCust);
   if (e.target.closest('[data-res-newcust]')) Pos.newCustomer($('#resCustQ').value, Reservas.pick);
 });
-$('#resForm').addEventListener('change', e => { if (e.target.name === 'resDelivery') { e.target.form.elements.resFee.value = ''; Reservas.preview(); } });
+$('#resForm').addEventListener('change', e => { if (e.target.name === 'resDelivery') e.target.form.elements.resFee.value = ''; if (['resDelivery', 'resDiscType'].includes(e.target.name)) Reservas.preview(); });
 $('#resForm').addEventListener('click', e => {
   const k = e.target.closest('[data-res-del]')?.dataset.resDel;
   if (k !== undefined) { Reservas.draft.splice(Number(k), 1); Reservas.lines(); }
@@ -4426,7 +4562,7 @@ const renderReceipt = d => {
     '',
     ...d.items.map(i => `• ${i.qty} × ${i.name}: ${fmtMoney(i.total)}`),
     '',
-    d.savings > 0 ? `Ahorro incluido: ${fmtMoney(d.savings)}` : false,
+    d.savings > 0 ? (isRes || /excl\./.test(d.discLabel ?? '') ? `${d.discLabel ?? 'Descuento'}: −${fmtMoney(d.savings)}` : `Ahorro incluido: ${fmtMoney(d.savings)}`) : false,
     d.fee !== null ? `Envío (${d.deliveryName}): ${fmtMoney(d.fee)}` : false,
     `*${isRes ? 'Total estimado' : 'Total'}: ${fmtMoney(d.total)}*`,
     isRes ? `Anticipo: ${fmtMoney(d.paid)}` : d.paid > 0 ? `Pagado: ${fmtMoney(d.paid)}` : false,
@@ -4447,7 +4583,7 @@ const renderReceipt = d => {
       <tbody>${d.items.map(i => `<tr><td class="wrap">${esc(i.name)}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${fmtMoney(i.price)}</td><td class="r">${fmtMoney(i.total)}</td></tr>`).join('')}</tbody></table>
     <table class="tot"><tbody>
       <tr><td>Subtotal</td><td class="r">${fmtMoney(d.subtotal)}</td></tr>
-      ${d.savings > 0 ? `<tr><td>Descuentos</td><td class="r">−${fmtMoney(d.savings)}</td></tr>` : ''}
+      ${d.savings > 0 ? `<tr><td>${esc(d.discLabel ?? 'Descuentos')}</td><td class="r">−${fmtMoney(d.savings)}</td></tr>` : ''}
       ${d.fee !== null ? `<tr><td>Envío · ${esc(d.deliveryName)}</td><td class="r">${fmtMoney(d.fee)}</td></tr>` : ''}
       <tr class="g"><td>${isRes ? 'Total estimado' : 'Total'}</td><td class="r">${fmtMoney(d.total)}</td></tr>
       <tr><td>${isRes ? 'Anticipo' : 'Pagado'}</td><td class="r">${fmtMoney(d.paid)}</td></tr>
@@ -4472,6 +4608,7 @@ const buildSaleReceipt = saleId => {
     address: s.address || (fee > 0 ? 'Por confirmar' : 'Retiro en tienda'),
     items: DB.sale_items.filter(i => i.saleId === saleId).map(i => ({ name: i.name, qty: i.qty, price: i.listPriceAtSale, total: i.lineTotal })),
     subtotal: s.subtotal, savings: round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)), fee, deliveryName,
+    discLabel: SkuExclude.label('Descuentos', (/excl\. SKUs: ([^·]+)/.exec(DB.audit_log.find(a => a.entityId === s.id && /excl\. SKUs/.test(String(a.summary)))?.summary ?? '')?.[1] ?? '').split(',').map(x => x.trim()).filter(Boolean)),
     total: s.total, paid: s.paidTotal, balance: s.balanceDue, cashReceived: s.cashReceived, changeDue: s.changeDue,
     flag: voided ? 'ANULADO' : '', stLabel: voided ? 'Anulada' : STATUS[s.status], stClass: voided ? 'bad' : s.balanceDue > 0 ? 'warn' : 'ok',
     footer: s.deliveredAt ? `Entregado ${fmtDate(s.deliveredAt)}` : deliveryName
@@ -4480,12 +4617,14 @@ const buildSaleReceipt = saleId => {
 const buildReservationReceipt = resId => {
   const r = DB.reservations.find(x => x.id === resId);
   const items = Reservas.items(r).map(i => { const price = Number(Pos.product(i.productId)?.listPrice) || 0; return { name: Pos.product(i.productId)?.name ?? i.name, qty: Number(i.qty) || 0, price, total: round2((Number(i.qty) || 0) * price) }; });
+  const tr = Reservas.totals(Reservas.items(r), Reservas.delivery(r), Reservas.discount(r));
   const total = round2(items.reduce((t, i) => t + i.total, 0));
   const paid = round2(Number(r.deposit) || 0);
   return renderReceipt({
     docType: 'RESERVA', folio: r.code, date: String(r.createdAt).slice(0, 10), deliveryDate: r.deliveryDate, customerName: r.customerName, phone: r.phone, address: r.address || 'Por confirmar',
-    items, subtotal: total, savings: 0, fee: Reservas.delivery(r) ? Reservas.delivery(r).fee : null, deliveryName: Reservas.delivery(r)?.name ?? '',
-    total: round2(total + (Reservas.delivery(r)?.fee ?? 0)), paid, balance: round2(Math.max(0, total + (Reservas.delivery(r)?.fee ?? 0) - paid)), cashReceived: 0, changeDue: 0,
+    items, subtotal: total, savings: tr.discountAmount, discLabel: SkuExclude.label(Reservas.discount(r)?.discountType === 'pct' ? `Descuento ${Reservas.discount(r).discountValue}%` : 'Descuento', Reservas.discount(r)?.excludedSkus),
+    fee: Reservas.delivery(r) ? Reservas.delivery(r).fee : null, deliveryName: Reservas.delivery(r)?.name ?? '',
+    total: tr.total, paid, balance: round2(Math.max(0, tr.total - paid)), cashReceived: 0, changeDue: 0,
     flag: r.status === 'cancelled' ? 'CANCELADA' : '', stLabel: RES_STATUS[r.status], stClass: r.status === 'cancelled' ? 'bad' : r.status === 'converted' ? 'ok' : 'warn',
     footer: r.status === 'converted' ? 'Convertida en venta' : 'Precios estimados de lista; el total final se calcula al facturar.'
   });
