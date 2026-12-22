@@ -1725,7 +1725,12 @@ const snakeRow = o => (o && typeof o === 'object' && !Array.isArray(o) ? Object.
 const SHEET_COLUMNS = Object.freeze(Object.fromEntries(Object.entries(SHEET_SCHEMA).map(([t, cols]) => [t, cols.map(toSnake)])));
 const SHEET_TABS = ['config', 'users', 'delivery_methods', 'products', 'customers', 'sales', 'sale_items', 'commission_settlements', 'stock_adjustments', 'audit_log', 'loans', 'loan_payments'];
 
-const DEFAULT_CONFIG = { scriptUrl: '', driveFolderId: '', paymentMethods: ['Efectivo', 'Transferencia', 'Pago Móvil'], brandLogo: '', primaryColor: '#414435', accentColor: '#d0ad5c', bgColor: '#faf7ee', businessName: 'Cervecheros', profiles: [{ role: 'admin', label: 'Daniel' }, { role: 'operator', label: 'Papá' }], adminPinHash: '', adminPinSalt: '', deliveryMethods: [], defaultDeliveryFee: 0, defaultCommissionType: 'pct', defaultCommissionValue: 0, commTrigger: 'paid_and_delivered', defaultPhonePrefix: '503', brandLogoRef: '' };
+// Configuración cero: cualquier dispositivo nuevo arranca conectado y con logo (Admin puede sobrescribir en Ajustes)
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbwi_89jeGe6NSseUpiKtOXB8H5dipuhMF-KXJou4caAj7ZKT6VfsL-wwZq2CXbCJsrKGg/exec';
+const DEFAULT_LOGO_URL = 'https://drive.google.com/uc?export=view&id=1ngOG_HJkGIOJIlhXULg5EpRrxdbmSTqK';
+const DEFAULT_LOGO_FALLBACK = 'https://lh3.googleusercontent.com/d/1ngOG_HJkGIOJIlhXULg5EpRrxdbmSTqK';
+const validApiUrl = u => /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(String(u ?? ''));
+const DEFAULT_CONFIG = { scriptUrl: DEFAULT_API_URL, driveFolderId: '', paymentMethods: ['Efectivo', 'Transferencia', 'Pago Móvil'], brandLogo: '', primaryColor: '#414435', accentColor: '#d0ad5c', bgColor: '#faf7ee', businessName: 'Cervecheros', profiles: [{ role: 'admin', label: 'Daniel' }, { role: 'operator', label: 'Papá' }], adminPinHash: '', adminPinSalt: '', deliveryMethods: [], defaultDeliveryFee: 0, defaultCommissionType: 'pct', defaultCommissionValue: 0, commTrigger: 'paid_and_delivered', defaultPhonePrefix: '503', brandLogoRef: DEFAULT_LOGO_URL };
 
 const nextSku = products => 'C' + String(Math.max(0, ...products.map(p => Number(/^C(\d+)$/.exec(p.sku)?.[1] ?? 0))) + 1).padStart(5, '0');
 
@@ -1833,7 +1838,7 @@ const normalizeDB = (data = {}) => {
     ...(data && typeof data === 'object' ? data : {}),
     ...Object.fromEntries(COLLECTIONS.map(k => [k, Array.isArray(data?.[k]) ? data[k] : []])),
     ...(!data?.commission_settlements && Array.isArray(data?.commissionSettlements) && { commission_settlements: data.commissionSettlements }),
-    config: { ...structuredClone(DEFAULT_CONFIG), ...data?.config, scriptUrl: cleanScriptUrl(data?.config?.scriptUrl) },
+    config: (cfg => ({ ...cfg, scriptUrl: validApiUrl(cleanScriptUrl(cfg.scriptUrl)) ? cleanScriptUrl(cfg.scriptUrl) : DEFAULT_API_URL, brandLogoRef: /^https?:\/\/\S+$/.test(String(cfg.brandLogoRef ?? '').trim()) ? String(cfg.brandLogoRef).trim() : DEFAULT_LOGO_URL }))({ ...structuredClone(DEFAULT_CONFIG), ...data?.config }),
     meta: { ...data?.meta, schemaVersion: SCHEMA_VERSION }
   };
   db.config.businessName = String(db.config.businessName || DEFAULT_CONFIG.businessName).trim();
@@ -1927,9 +1932,11 @@ const saveState = () => {
   }
 };
 
+let FRESH_DEVICE = false;
 const loadState = () => {
   try {
     const raw = LS.getItem(STORAGE_KEY);
+    FRESH_DEVICE = !raw;
     const data = JSON.parse(raw) ?? {};
     const version = data.meta?.schemaVersion ?? 0;
     const backupKey = `${STORAGE_KEY}_v${version}`;
@@ -2236,8 +2243,11 @@ const Sync = {
       const orphans = [];
       let changed = 0;
       const next = structuredClone(DB);
-      if (!tables.config?.length && !pending.has('config:config')) orphans.push(['save', 'config', 'config']);
-      if (!tables.delivery_methods?.length) next.config.deliveryMethods.forEach(m => orphans.push(['save', 'delivery_methods', m.id]));
+      const fresh = FRESH_DEVICE;
+      if (fresh && tables.users?.length) next.users = [];
+      if (fresh && tables.delivery_methods?.length) next.config.deliveryMethods = [];
+      if (!fresh && !tables.config?.length && !pending.has('config:config')) orphans.push(['save', 'config', 'config']);
+      if (!fresh && !tables.delivery_methods?.length) next.config.deliveryMethods.forEach(m => orphans.push(['save', 'delivery_methods', m.id]));
       if (Array.isArray(tables.config) && !pending.has('config:config')) {
         const pairs = tables.config.flatMap(row => ('key' in row ? [[row.key, row.value]] : Object.entries(row)));
         pairs.forEach(([key, value]) => {
@@ -2292,6 +2302,7 @@ const Sync = {
         orphans.push(['save', 'customers', win.id]);
       });
       DB = normalizeDB(next);
+      FRESH_DEVICE = false;
       if (orphans.length) Sync.enqueue(DB, [...new Map(orphans.map(o => [o.join(':'), o])).values()], { actorRole: 'system', actorLabel: 'sincronización', operatorUserId: '', operatorName: 'sincronización' });
       saveState();
       Sync.lastPull = new Date().toISOString();
@@ -6418,7 +6429,7 @@ const Config = {
   brand() {
     const f = $('#configForm').elements;
     const ref = f.brandLogoRef.value.trim();
-    return { brandLogoRef: normalizeDriveImageUrl(ref) ? ref : '', brandLogo: ref ? '' : DB.config.brandLogo, businessName: f.businessName.value.trim() || DEFAULT_CONFIG.businessName, ...Object.fromEntries(COLOR_KEYS.map(k => [k, f[k].value])) };
+    return { brandLogoRef: normalizeDriveImageUrl(ref) ? ref : DEFAULT_LOGO_URL, brandLogo: ref ? '' : DB.config.brandLogo, businessName: f.businessName.value.trim() || DEFAULT_CONFIG.businessName, ...Object.fromEntries(COLOR_KEYS.map(k => [k, f[k].value])) };
   },
   auditRow(l) {
     const ACTIONS = { loan_statement_shared: 'Estado de cuenta compartido', create: 'Creado', update: 'Editado', price_change: 'Cambio de precio', stock_adjust: 'Ajuste de stock', void: 'Anulado', status: 'Cambio de estado', payment: 'Abono' };
@@ -6454,7 +6465,7 @@ const Config = {
     const config = {
       ...DB.config,
       ...Config.brand(),
-      scriptUrl: cleanScriptUrl(f.scriptUrl.value),
+      scriptUrl: validApiUrl(cleanScriptUrl(f.scriptUrl.value)) ? cleanScriptUrl(f.scriptUrl.value) : DEFAULT_API_URL,
       defaultCommissionType: f.defaultCommissionType.value,
       commTrigger: f.commTrigger.value,
       defaultCommissionValue: Number(f.defaultCommissionValue.value),
