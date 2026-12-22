@@ -253,6 +253,11 @@ button,a,summary,label,select,[data-tab]{touch-action:manipulation}
 @media (max-width:859px){.filters.three{grid-template-columns:repeat(2,minmax(0,1fr))}.filters.three input{grid-column:1/-1}}
 .cats{display:flex;gap:8px;padding:10px 16px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:thin}
 .cats button{flex:none;min-height:40px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font-weight:600;white-space:nowrap}
+.cat-head{display:flex;align-items:center;gap:8px;margin:14px 16px 0;font-size:.8125rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#666)}
+.cat-head:first-child{margin-top:12px}
+.cat-head::after{content:'';flex:1;height:1px;background:var(--line)}
+tr.group-row th{padding:12px 12px 6px;text-align:left;font-size:.8125rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#666);background:var(--bg);border-bottom:1px solid var(--line)}
+@media (max-width:859px){tr.group-row{display:block;border:0;background:none;box-shadow:none;padding:0;margin:0}tr.group-row th{display:block;padding:14px 2px 6px;background:none}}
 .cats button[aria-pressed=true]{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
 .cell small{display:block;font-weight:400;color:var(--muted)}
 .customer-status{margin:-6px 0 0;padding:8px 12px;border-radius:8px;font-size:.875rem;font-weight:600}
@@ -676,6 +681,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
           <option value="">Todos</option><option value="1">Activos</option><option value="0">Inactivos</option><option value="reorder">Por reponer</option>
         </select>
       </div>
+      <div class="cats" id="catPills" role="toolbar" aria-label="Categorías del catálogo"></div>
       <div class="table-wrap" id="productTable"></div>
     </details>
     <details class="card history">
@@ -2628,6 +2634,12 @@ const uniqueNorm = values => {
 };
 const categories = (list = DB.products) => uniqueNorm(list.map(p => p.category || 'General'));
 const suppliers = () => uniqueNorm([...DB.purchases.map(p => p.supplierNote), ...(DB.config.suppliers ?? [])]);
+const bySku = (a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), 'es', { numeric: true, sensitivity: 'base' }) || String(a.name).localeCompare(String(b.name), 'es');
+const groupByCat = list => {
+  const canon = categories(list);
+  const key = p => canon.find(c => norm(c) === norm(p.category || 'General')) ?? 'General';
+  return canon.map(c => [c, list.filter(p => key(p) === c).sort(bySku)]).filter(([, items]) => items.length);
+};
 const PickNew = {
   fill(sel, values, current, { empty = '', label = 'Agregar nuevo' } = {}) {
     const cur = values.find(v => norm(v) === norm(current)) ?? String(current ?? '').trim();
@@ -2736,7 +2748,7 @@ const emptyState = (title, text, action = '') => `<div class="empty"><strong>${t
 const Catalog = {
   editing: null,
   photo: '',
-  sorted: () => [...DB.products].sort((a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), 'es', { numeric: true, sensitivity: 'base' }) || String(a.name).localeCompare(String(b.name), 'es')),
+  sorted: () => [...DB.products].sort(bySku),
 
   render(flashId) {
     const sum = fn => DB.products.reduce((t, p) => t + fn(p), 0);
@@ -2758,7 +2770,14 @@ const Catalog = {
     return Catalog.sorted().filter(p => norm(`${p.name} ${p.sku} ${p.category}`).includes(q) && (!cat || norm(p.category || 'General') === norm(cat)) && (!status || (status === 'reorder' ? needsReorder(p) : p.active === (status === '1'))));
   },
 
+  renderPills() {
+    const cur = $('#productCategory').value;
+    const cats = categories();
+    $('#catPills').hidden = cats.length < 2;
+    $('#catPills').innerHTML = ['', ...cats].map(c => `<button type="button" data-catpill="${esc(c)}" aria-pressed="${norm(c) === norm(cur)}">${c ? esc(c) : 'Todas'} <span class="badge">${fmtNum(c ? DB.products.filter(p => norm(p.category || 'General') === norm(c)).length : DB.products.length)}</span></button>`).join('');
+  },
   renderProducts(flashId) {
+    Catalog.renderPills();
     const list = Catalog.filtered();
     $('#productCount').textContent = list.length === DB.products.length ? fmtNum(list.length) : `${fmtNum(list.length)} de ${fmtNum(DB.products.length)}`;
     $('#productTable').innerHTML = !DB.products.length
@@ -2767,7 +2786,7 @@ const Catalog = {
         ? emptyState('Sin resultados', 'Ningún producto coincide con la búsqueda y el filtro.')
         : `<table class="table">
             <thead><tr><th>Producto</th><th>SKU</th><th>Stock</th><th>Estado</th><th class="num">Precio de lista</th><th class="num">Costo promedio</th><th class="num">Margen est.</th><th></th></tr></thead>
-            <tbody>${list.map(p => Catalog.row(p, p.id === flashId)).join('')}</tbody>
+            <tbody>${groupByCat(list).map(([c, items]) => `<tr class="group-row"><th colspan="8">${esc(c)} · ${fmtNum(items.length)}</th></tr>${items.map(p => Catalog.row(p, p.id === flashId)).join('')}`).join('')}</tbody>
           </table>`;
   },
 
@@ -3064,6 +3083,13 @@ const Catalog = {
 
 $('#productSearch').addEventListener('input', () => Catalog.renderProducts());
 $('#productCategory').addEventListener('change', () => Catalog.renderProducts());
+$('#catPills').addEventListener('click', e => {
+  const b = e.target.closest('[data-catpill]');
+  if (!b) return;
+  const sel = $('#productCategory');
+  sel.value = [...sel.options].find(o => norm(o.value) === norm(b.dataset.catpill))?.value ?? '';
+  Catalog.renderProducts();
+});
 $('#productStatus').addEventListener('change', () => Catalog.renderProducts());
 $('#newPurchase').addEventListener('click', Catalog.openPurchase);
 $('#view-catalog').addEventListener('click', e => {
@@ -3314,7 +3340,7 @@ const Pos = {
     $('#posProducts').innerHTML = !active.length
       ? emptyState('No hay productos activos', 'Créalos en Catálogo/Compras.')
       : !list.length ? emptyState('Sin resultados', 'Ningún producto coincide con la búsqueda.')
-      : `<div class="picks">${list.map(p => {
+      : (Pos.category ? [[Pos.category, list]] : groupByCat(list)).map(([c, items]) => `${Pos.category ? '' : `<h3 class="cat-head">${esc(c)}</h3>`}<div class="picks">${items.sort(bySku).map(p => {
           const promo = Promos.current(p.id);
           const [cls, label] = stockLevel(p);
           return `<article class="pick ${Pos.qtyOf(p.id) ? 'in' : ''} ${p.stockUnits > 0 ? '' : 'out'}" data-add="${esc(p.id)}">
@@ -3324,7 +3350,7 @@ const Pos = {
             <div class="pick-meta"><strong>${fmtMoney(p.listPrice)}</strong><span class="badge ${cls}">${p.stockUnits > 0 ? `${fmtNum(p.stockUnits)} uds` : label}</span></div>
             <div class="pick-ctl">${Pos.pickCtl(p)}</div>
           </article>`;
-        }).join('')}</div>`;
+        }).join('')}</div>`).join('');
   },
   syncPicks() {
     $$('#posProducts .pick').forEach(el => {
