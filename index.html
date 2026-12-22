@@ -2441,7 +2441,10 @@ const Sync = {
     await Sync.pull();
     await Sync.flush();
     if (Sync.lastError) return SyncErr.show(Sync.lastError);
-    toast(DB.sync_queue.length ? `${fmtNum(DB.sync_queue.length)} cambios siguen pendientes` : 'Todo sincronizado');
+    const parked = DB.sync_queue.filter(e => e.parked);
+    if (parked.length) return SyncErr.show(`el Sheet publicado no acepta ${fmtNum(parked.length)} cambio(s) — ${[...new Set(parked.map(e => e.entity))].join(', ')}: hoja no permitida en el Code.gs publicado. Publica Code.gs v17 como «Nueva versión» en la MISMA implementación (Gestionar implementaciones → lápiz) y vuelve a sincronizar`);
+    const byEnt = Object.entries(DB.sync_queue.reduce((m, e) => ((m[e.entity] = (m[e.entity] || 0) + 1), m), {})).map(([k, n]) => `${k}: ${n}`).join(', ');
+    toast(DB.sync_queue.length ? `${fmtNum(DB.sync_queue.length)} cambios siguen pendientes (${byEnt})` : 'Todo sincronizado');
   }
 };
 
