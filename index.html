@@ -86,6 +86,10 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 #bpTable td.name{white-space:normal;min-width:9rem}
 #bpTable tfoot td{font-weight:700;border-top:1.5px solid var(--line)}
 .inv-card{margin-bottom:14px}
+.inv-detail summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+#invTable :is(td,th){white-space:nowrap}
+#invTable td.name{white-space:normal;min-width:8rem}
+#invTable tfoot td{font-weight:700;border-top:1.5px solid var(--line)}
 .inv-kpis{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));margin-bottom:4px}
 .inv-kpis .card:last-child{grid-column:auto}
 .inv-kpis small{display:block;color:var(--muted);font-size:.8125rem}
@@ -779,6 +783,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="card-body">
         <div class="kpis inv-kpis" id="invKpis"></div>
         <p class="sync-note" id="invNote"></p>
+        <details class="inv-detail"><summary>Detalle por SKU</summary><div class="table-wrap"><table class="table compact" id="invTable"></table></div></details>
       </div>
     </details>
     <div class="dash-grid">
@@ -4678,24 +4683,22 @@ const niceMax = m => {
 const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-// Descuento máximo por producto: tope de sus promos vigentes; si no tiene, tope de config (fallback 0)
-const maxDiscount = p => {
+// Descuento máximo por SKU: la escala más alta de sus promos activas y no vencidas (vigentes o programadas); sin promo → 0
+const skuMaxDiscount = p => {
   const lp = Number(p.listPrice) || 0;
-  const cfg = Math.min(1, Math.max(0, (Number(DB.config.maxDiscountPct) || 0) / 100));
-  const own = DB.promotions.filter(x => x.productId === p.id && Promos.state(x) === 'Vigente')
+  const tiers = DB.promotions.filter(x => x.productId === p.id && ['Vigente', 'Programada'].includes(Promos.state(x)))
     .map(x => (x.type === 'volume_pct' ? Number(x.value) / 100 : lp > 0 ? (lp - Number(x.value)) / lp : 0))
     .filter(Number.isFinite).map(v => Math.min(1, Math.max(0, v)));
-  return own.length ? Math.max(...own) : cfg;
+  return tiers.length ? Math.max(...tiers) : 0;
 };
 const Inventory = {
   data() {
-    const items = DB.products.filter(p => (Number(p.stockUnits) || 0) > 0);
-    const sum = f => round2(items.reduce((t, p) => t + f(p), 0));
-    const units = items.reduce((t, p) => t + (Number(p.stockUnits) || 0), 0);
-    const cost = sum(p => p.stockUnits * (Number(p.avgCostUnit) || 0));
-    const gross = sum(p => p.stockUnits * (Number(p.listPrice) || 0));
-    const net = sum(p => p.stockUnits * (Number(p.listPrice) || 0) * (1 - maxDiscount(p)));
-    return { units, skus: items.length, cost, gross, net, withPromo: items.filter(p => maxDiscount(p) > 0).length };
+    const rows = Catalog.sorted().filter(p => (Number(p.stockUnits) || 0) > 0).map(p => {
+      const st = Number(p.stockUnits) || 0, lp = Number(p.listPrice) || 0, disc = skuMaxDiscount(p);
+      return { sku: p.sku, name: p.name, stock: st, cost: round2(st * (Number(p.avgCostUnit) || 0)), gross: round2(st * lp), disc, net: round2(st * lp * (1 - disc)) };
+    });
+    const sum = k => round2(rows.reduce((t, x) => t + x[k], 0));
+    return { rows, units: rows.reduce((t, x) => t + x.stock, 0), skus: rows.length, cost: sum('cost'), gross: sum('gross'), net: sum('net'), withPromo: rows.filter(x => x.disc > 0).length };
   },
   render() {
     const show = can('view_costs');
@@ -4708,7 +4711,10 @@ const Inventory = {
       ['Venta bruta', fmtMoney(d.gross), `Margen ${fmtMoney(d.gross - d.cost)} · ${pct(d.gross - d.cost, d.gross)}`],
       ['Venta con desc. máximo', fmtMoney(d.net), `Margen ${fmtMoney(d.net - d.cost)} · ${pct(d.net - d.cost, d.net)}`]
     ].map(([k, v, sub]) => `<div class="card"><span>${k}</span><strong class="${v.startsWith('-') ? 'neg' : ''}">${v}</strong><small>${sub}</small></div>`).join('');
-    $('#invNote').textContent = `Descuento máximo: el mayor de las promos vigentes de cada producto (${fmtNum(d.withPromo)} con promo)${Number(DB.config.maxDiscountPct) > 0 ? `; sin promo se usa ${DB.config.maxDiscountPct}%` : '; sin promo, 0%'}.`;
+    $('#invNote').textContent = `Descuento máximo por SKU: la escala más alta de sus promos activas (${fmtNum(d.withPromo)} de ${fmtNum(d.skus)} con promo); sin promo, 0%.`;
+    $('#invTable').innerHTML = d.rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Stock</th><th class="num">Costo</th><th class="num">Venta bruta</th><th class="num">Desc. máx.</th><th class="num">Venta c/desc.</th><th class="num">Margen</th></tr></thead>
+      <tbody>${d.rows.map(x => `<tr><td>${esc(x.sku)}</td><td class="name">${esc(x.name)}</td><td class="num">${fmtNum(x.stock)}</td><td class="num">${fmtMoney(x.cost)}</td><td class="num">${fmtMoney(x.gross)}</td><td class="num">${(x.disc * 100).toFixed(1)}%</td><td class="num">${fmtMoney(x.net)}</td><td class="num ${x.net - x.cost < 0 ? 'neg' : ''}">${fmtMoney(x.net - x.cost)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(d.units)}</td><td class="num">${fmtMoney(d.cost)}</td><td class="num">${fmtMoney(d.gross)}</td><td class="num">${d.gross ? ((1 - d.net / d.gross) * 100).toFixed(1) : '0.0'}%</td><td class="num">${fmtMoney(d.net)}</td><td class="num">${fmtMoney(d.net - d.cost)}</td></tr></tfoot>` : '';
   }
 };
 const ByProduct = {
