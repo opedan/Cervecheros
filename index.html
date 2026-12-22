@@ -91,10 +91,34 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 #invTable :is(td,th){white-space:nowrap}
 #invTable td.name{white-space:normal;min-width:8rem}
 #invTable tfoot td{font-weight:700;border-top:1.5px solid var(--line)}
-.inv-kpis{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));margin-bottom:4px}
-.inv-kpis .card:last-child{grid-column:auto}
+.kpis.inv-kpis{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));margin-bottom:4px}
+.kpis.inv-kpis .card:last-child{grid-column:auto}
 .inv-kpis small{display:block;color:var(--muted);font-size:.8125rem}
 .inv-kpis strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+.modal.wide{width:min(95vw,1100px)}
+.report-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:8px;align-items:end}
+.report-filters .field{min-width:0}
+.kpis.report-kpis{grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));margin:12px 0}
+.kpis.report-kpis .card:last-child{grid-column:auto}
+.report-kpis small{display:block;color:var(--muted);font-size:.8125rem}
+.report-table :is(th,td){white-space:nowrap;font-variant-numeric:tabular-nums}
+.report-table td.txt{white-space:normal;min-width:8rem}
+.report-table th[data-sort]{cursor:pointer;user-select:none}
+.report-table th[data-sort]::after{content:' ↕';opacity:.35}
+.report-table th[aria-sort=ascending]::after{content:' ↑';opacity:1}
+.report-table th[aria-sort=descending]::after{content:' ↓';opacity:1}
+#reportModal .doc-actions{align-items:center}
+#reportModal .doc-actions .sync-note{flex:1;margin:0}
+#reportModal .doc-actions .btn{flex:none}
+.acct-preview{margin:10px 0 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff);white-space:pre-wrap;font:inherit;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#sendAccount{min-height:44px}
+.cust-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:8px;align-items:end}
+#custTable tbody tr{cursor:pointer}
+#custTable tbody tr[aria-selected=true] td{background:color-mix(in srgb,var(--accent) 18%,#fff)}
+#custDetail{margin:0 0 12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff)}
+#custDetail header{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}
+#custDetail .btn-row{display:flex;flex-wrap:wrap;gap:6px}
+#custDetail .btn-row .btn{min-height:44px}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -323,6 +347,13 @@ tr.group-row th{padding:12px 12px 6px;text-align:left;font-size:.8125rem;text-tr
 .receipt table{width:100%;border-collapse:collapse}
 .receipt :is(th,td){padding:5px 6px;border-bottom:1px solid #ddd;text-align:left}
 .receipt .r{text-align:right}
+.receipt .c{text-align:center}
+.receipt table.items{table-layout:fixed;font-variant-numeric:tabular-nums}
+.receipt .items .c-qty{width:13%}
+.receipt .items .c-price{width:20%}
+.receipt .items .c-sub{width:22%}
+.receipt .items td.wrap{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.receipt .items :is(td,th).c,.receipt .items :is(td,th).r{white-space:nowrap;overflow:hidden}
 .receipt .nw,.receipt .r{white-space:nowrap}
 .receipt .tot{margin-left:auto;min-width:min(100%,260px)}
 .receipt .tot td{border:0;padding:3px 6px}
@@ -347,7 +378,10 @@ tr.group-row th{padding:12px 12px 6px;text-align:left;font-size:.8125rem;text-tr
 .receipt.ticket header{grid-template-columns:1fr;justify-items:center}
 .receipt.ticket .kpis{display:none}
 .receipt.ticket :is(th,td){white-space:normal}
-.receipt.ticket td.r{white-space:nowrap}
+.receipt.ticket :is(td.r,td.c){white-space:nowrap}
+.receipt.ticket .items .c-qty{width:12%}
+.receipt.ticket .items .c-price{width:21%}
+.receipt.ticket .items .c-sub{width:24%}
 .user-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .user-row strong{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .user-row .actions{grid-column:1/-1;flex-wrap:wrap}
@@ -606,7 +640,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
 
 <main>
   <div class="print-head" id="printHead"><div><h1 id="printTitle"></h1><small id="printSub"></small></div><img id="printLogo" alt="" hidden></div>
-  <section class="view" id="view-pos"><div class="page-head"><h1>POS</h1><button type="button" class="btn" id="openRes">Reservas</button></div>
+  <section class="view" id="view-pos"><div class="page-head"><h1>POS</h1><div class="actions"><button type="button" class="btn" id="openCustomers">Clientes</button><button type="button" class="btn" id="openRes">Reservas</button></div></div>
     <section class="card pos-customer" id="posCustomer" aria-label="Cliente y envío">
       <h2 class="pos-step">1 · Cliente y envío</h2>
         <div class="card-body" id="customerBlock" data-mode="empty">
@@ -673,6 +707,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <h1>Catálogo/Compras</h1>
       <div class="actions">
         <button type="button" class="btn" id="exportProducts">Exportar</button>
+        <button type="button" class="btn" id="openProductDetail">Detalle productos</button>
         <button type="button" class="btn" id="newPurchase">Registrar compra</button>
         <button type="button" class="btn primary" data-new-product>Nuevo producto</button>
       </div>
@@ -768,6 +803,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="actions">
         <button type="button" class="btn" id="printDashboard">Imprimir / PDF</button>
         <button type="button" class="btn" id="exportDashboard">Exportar</button>
+        <button type="button" class="btn primary" id="openFullSales">Ventas completas</button>
       </div>
     </div>
     <div class="card">
@@ -1055,6 +1091,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
             <label class="field">Método<select name="payMethod"></select></label>
             <label class="field">Monto pagado<input type="number" name="payAmount" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
           </div>
+          <button type="button" class="btn" id="sendAccount">Enviar cuenta para transferencia</button>
           <div class="cash-box" id="cashBox" hidden>
             <div class="row">
               <label class="field">Efectivo recibido<input type="number" name="cashReceived" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
@@ -1116,6 +1153,56 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <button class="btn primary" id="loanSubmit">Guardar préstamo</button>
     </div>
   </form>
+</dialog>
+
+<dialog class="modal sheet wide" id="reportModal" aria-labelledby="reportTitle">
+  <div class="modal-head">
+    <h2 id="reportTitle">Reporte</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body">
+    <div class="filters report-filters" id="reportFilters"></div>
+    <div class="kpis report-kpis" id="reportKpis"></div>
+    <div class="table-wrap"><table class="table compact report-table" id="reportTable"></table></div>
+  </div>
+  <div class="modal-foot doc-actions">
+    <span class="sync-note" id="reportCount"></span>
+    <button type="button" class="btn primary" id="reportExport">Exportar Excel</button>
+  </div>
+</dialog>
+
+<dialog class="modal" id="acctModal" aria-labelledby="acctTitle">
+  <div class="modal-head">
+    <h2 id="acctTitle">Enviar cuenta</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body">
+    <label class="field" id="acctPickWrap">Cuenta<select id="acctPick"></select></label>
+    <pre class="acct-preview" id="acctPreview"></pre>
+  </div>
+  <div class="modal-foot doc-actions">
+    <button type="button" class="btn primary" id="acctWa">WhatsApp</button>
+    <button type="button" class="btn" id="acctShare">Compartir</button>
+    <button type="button" class="btn" id="acctCopy">Copiar</button>
+  </div>
+</dialog>
+
+<dialog class="modal sheet wide" id="custModal" aria-labelledby="custTitle">
+  <div class="modal-head">
+    <h2 id="custTitle">Clientes</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body">
+    <div class="filters cust-filters">
+      <label class="field">Buscar<input type="search" id="custQ" placeholder="Nombre o teléfono" autocomplete="off"></label>
+      <label class="field">Periodo<select id="custPeriod"><option value="today">Hoy</option><option value="7">Últimos 7 días</option><option value="30" selected>Últimos 30 días</option><option value="month">Mes actual</option><option value="range">Rango</option><option value="all">Todo</option></select></label>
+      <label class="field" hidden>Desde<input type="date" id="custFrom"></label>
+      <label class="field" hidden>Hasta<input type="date" id="custTo"></label>
+    </div>
+    <div class="kpis report-kpis" id="custKpis"></div>
+    <div id="custDetail" hidden></div>
+    <div class="table-wrap"><table class="table compact report-table" id="custTable"></table></div>
+  </div>
 </dialog>
 
 <dialog class="modal sheet" id="resModal" aria-labelledby="resTitle">
@@ -1393,10 +1480,14 @@ const zipStore = (files, type) => {
 const colRef = i => { let s = ''; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
 const sheetTemplate = ({ blank = true } = {}) => {
   if (!blank) throw new Error('Solo se permite la plantilla en cero');
-  const sheets = [
+  return xlsxBook([
     ['_meta', [['schema_version', 'created_at', 'notes'], [SCHEMA_VERSION, new Date().toISOString(), 'Producción inicial en cero']]],
     ...SHEET_TABS.map(t => [t, [SHEET_COLUMNS[t]]])
-  ];
+  ]);
+};
+// Libro .xlsx real: sheets = [[nombre, filas (arreglos)]]; la primera fila va en negrita
+const xlsxBook = sheets => {
+  sheets = sheets.map(([n, rows]) => [String(n).replace(/[\\/?*[\]:]/g, ' ').slice(0, 31), rows]);
   const x = v => String(v).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
   const cell = (v, r, c, head) => typeof v === 'number'
     ? `<c r="${colRef(c)}${r}"><v>${v}</v></c>`
@@ -1420,6 +1511,21 @@ const exportSheetTemplate = () => {
   toast('Plantilla en cero descargada (sin datos de este dispositivo)');
 };
 
+// Exportación de reportes: .xlsx (Resumen + Detalle); si falla, CSV UTF-8 con BOM con ambos bloques
+const exportBook = (filename, summary, detail) => {
+  if (!detail.length) return toast('No hay datos para exportar', 'error');
+  const cols = Object.keys(detail[0]);
+  const sumRows = [['Indicador', 'Valor'], ...summary];
+  const detRows = [cols, ...detail.map(r => cols.map(c => (typeof r[c] === 'number' && Number.isFinite(r[c]) ? r[c] : cellText(r[c] ?? ''))))];
+  try {
+    download(xlsxBook([['Resumen', sumRows], ['Detalle', detRows]]), `${filename}-${today()}.xlsx`);
+    toast('Excel descargado');
+  } catch {
+    const q = v => (typeof v === 'number' ? String(v) : /[",\r\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    download(new Blob(['\ufeff' + [...sumRows, [], ...detRows].map(l => l.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }), `${filename}-${today()}.csv`);
+    toast('CSV descargado');
+  }
+};
 const exportExcel = (rows, filename, { format = 'xls', title = '', subtitle = '' } = {}) => {
   if (!rows.length) return toast('No hay datos para exportar', 'error');
   const cols = Object.keys(rows[0]);
@@ -3976,8 +4082,9 @@ const buildSaleReceipt = saleId => {
       <div><small>Dirección</small>${esc(address)}</div>
     </div>
     <div class="kpis"><div><small>Total</small><strong>${fmtMoney(s.total)}</strong></div><div><small>Pagado</small><strong>${fmtMoney(s.paidTotal)}</strong></div><div><small>Saldo</small><strong>${fmtMoney(s.balanceDue)}</strong></div></div>
-    <table><thead><tr><th class="r">Cant.</th><th>Producto</th><th class="r">Precio</th><th class="r">Importe</th></tr></thead>
-      <tbody>${items.map(i => `<tr><td class="r">${fmtNum(i.qty)}</td><td class="wrap">${esc(i.name)}</td><td class="r">${fmtMoney(i.listPriceAtSale)}</td><td class="r">${fmtMoney(i.lineTotal)}</td></tr>`).join('')}</tbody></table>
+    <table class="items"><colgroup><col class="c-desc"><col class="c-qty"><col class="c-price"><col class="c-sub"></colgroup>
+      <thead><tr><th>Descripción</th><th class="c">Cant.</th><th class="r">Precio</th><th class="r">Subtotal</th></tr></thead>
+      <tbody>${items.map(i => `<tr><td class="wrap">${esc(i.name)}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${fmtMoney(i.listPriceAtSale)}</td><td class="r">${fmtMoney(i.lineTotal)}</td></tr>`).join('')}</tbody></table>
     <table class="tot"><tbody>
       <tr><td>Subtotal</td><td class="r">${fmtMoney(s.subtotal)}</td></tr>
       ${savings > 0 ? `<tr><td>Descuentos</td><td class="r">−${fmtMoney(savings)}</td></tr>` : ''}
@@ -4063,7 +4170,62 @@ const shareDoc = async ({ doc, name, title, text, preview }) => {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return 'opened';
 };
-const fileSlug = v => String(v).normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+const fileSlug = v => String(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+const TRANSFER_ACCOUNTS = [
+  { id: 'davivienda-ahorro', label: 'Davivienda Ahorro', bank: 'Banco Davivienda Salvadoreño, S.A.', holder: 'JOSUE DANIEL AREVALO LINARES', accountType: 'Cuenta de ahorro', accountNumber: '777543310269', email: 'ope.arevalo21@gmail.com', isDefault: true }
+];
+// Datos de transferencia: WhatsApp → compartir (texto) → copiar
+const Account = {
+  ctx: null,
+  def: () => TRANSFER_ACCOUNTS.find(a => a.isDefault) ?? TRANSFER_ACCOUNTS[0],
+  text(a, { amount, ref, customer }) {
+    return [
+      `Hola${customer ? ` ${customer.split(' ')[0]}` : ''}, estos son los datos para tu transferencia:`,
+      '',
+      `🏦 ${a.bank}`,
+      `👤 Titular: ${a.holder}`,
+      `💳 ${a.accountType}: ${a.accountNumber}`,
+      `✉️ Correo: ${a.email}`,
+      '',
+      `💵 Monto: ${fmtMoney(amount)}`,
+      ref ? `🧾 Referencia: ${ref}` : '',
+      '',
+      'Por favor envíanos el comprobante al terminar. ¡Gracias!'
+    ].filter((l, i, arr) => l !== '' || arr[i - 1] !== '').join('\n').trim();
+  },
+  open(ctx) {
+    if (!TRANSFER_ACCOUNTS.length) return toast('No hay cuentas configuradas', 'error');
+    Account.ctx = ctx;
+    $('#acctPick').innerHTML = TRANSFER_ACCOUNTS.map(a => `<option value="${esc(a.id)}"${a === Account.def() ? ' selected' : ''}>${esc(a.label)}</option>`).join('');
+    $('#acctPickWrap').hidden = TRANSFER_ACCOUNTS.length < 2;
+    Account.preview();
+    $('#acctModal').showModal();
+  },
+  current: () => TRANSFER_ACCOUNTS.find(a => a.id === $('#acctPick').value) ?? Account.def(),
+  preview() { $('#acctPreview').textContent = Account.text(Account.current(), Account.ctx); },
+  wa() { openWa(waLink(Account.ctx.phone || '', $('#acctPreview').textContent)); },
+  async share() {
+    const text = $('#acctPreview').textContent;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Datos para transferencia', text }); return; }
+    } catch (err) { if (err?.name === 'AbortError') return; }
+    Account.copy();
+  },
+  async copy() {
+    const text = $('#acctPreview').textContent;
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = Object.assign(document.createElement('textarea'), { value: text });
+      ta.style.cssText = 'position:fixed;opacity:0';
+      $('#acctModal').append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast('Datos copiados');
+  }
+};
+$('#acctPick').addEventListener('change', Account.preview);
+$('#acctWa').addEventListener('click', Account.wa);
+$('#acctShare').addEventListener('click', Account.share);
+$('#acctCopy').addEventListener('click', Account.copy);
 const Receipt = {
   ctx(saleId, ticket) {
     const r = buildSaleReceipt(saleId);
@@ -4170,6 +4332,7 @@ const Sales = {
         <a class="btn" href="${esc(Sales.whatsapp(s))}" target="_blank" rel="noopener">WhatsApp</a>
         <button type="button" class="btn" id="printSale">PDF / Imprimir</button>
         <button type="button" class="btn" id="printTicket">Ticket</button>
+        ${s.status !== 'voided' ? '<button type="button" class="btn" id="saleAccount">Enviar cuenta</button>' : ''}
         <button type="button" class="btn" id="saveReceipt">Compartir / guardar</button>
         ${!can('void_sale') ? '' : open ? '<button type="button" class="btn danger" id="voidSale">Anular factura</button>' : '<button type="button" class="btn" id="redoSale">Rehacer en POS</button>'}
       </div>
@@ -4330,6 +4493,11 @@ $('#cart').addEventListener('input', e => {
 }));
 [$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('click', e => {
   if (e.target.id === 'saveFee') return Pos.saveFee();
+  if (e.target.id === 'sendAccount') {
+    const f = $('#saleForm').elements;
+    const c = findCustomer(Phone.compose(f));
+    return Account.open({ amount: Pos.toCollect(), ref: Pos.res ? `Reserva ${Pos.res.code}` : '', customer: c?.name || f.name.value.trim(), phone: Phone.compose(f) });
+  }
   const cu = e.target.closest('[data-cust]');
   if (cu) return Pos.pickCustomer(cu.dataset.cust);
   if (e.target.id === 'changeCustomer') {
@@ -4381,6 +4549,10 @@ $('#saleDetail').addEventListener('click', e => {
   if (e.target.id === 'redoSale') Pos.loadSale(Sales.id);
   if (e.target.id === 'printSale') Receipt.print(Sales.id);
   if (e.target.id === 'printTicket') Receipt.print(Sales.id, true);
+  if (e.target.id === 'saleAccount') {
+    const s = DB.sales.find(x => x.id === Sales.id);
+    if (s) Account.open({ amount: s.balanceDue > 0 ? s.balanceDue : s.total, ref: `Factura ${Sales.number(s)}`, customer: s.customerName, phone: s.phone, saleId: s.id });
+  }
   if (e.target.id === 'saveReceipt') Receipt.save(Sales.id);
 });
 $('#saleDetail').addEventListener('change', e => {
@@ -4684,19 +4856,32 @@ const niceMax = m => {
 const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-// Descuento máximo por SKU: solo promos VIGENTES de tipo porcentaje con valor válido (0–90 %).
-// Se ignoran precios por unidad, programadas, vencidas, inactivas y valores mal escritos. No se acumulan descuentos.
+// Descuento máximo por SKU: promos VIGENTES de % (0–90 %) o de precio unitario fijo (descuento implícito vs. precio de lista).
+// Se ignoran programadas, vencidas, inactivas y valores mal escritos. Se usa el mayor; no se acumulan.
 const pctOf = v => { const n = Number(String(v ?? '').replace(',', '.').replace('%', '').trim()); return Number.isFinite(n) ? n / 100 : NaN; };
 const skuDiscountInfo = p => {
   const mine = DB.promotions.filter(x => x.productId === p.id);
   const ok = [], skipped = [];
+  const lp = Number(p.listPrice) || 0;
   mine.forEach(x => {
-    const d = pctOf(x.value);
-    const why = Promos.state(x) !== 'Vigente' ? Promos.state(x).toLowerCase() : x.type !== 'volume_pct' ? 'no es %' : !(d >= 0 && d <= 0.9) ? `valor inválido (${x.value})` : '';
-    why ? skipped.push(why) : ok.push({ d, rule: `${round2(d * 100)}% desde ${fmtNum(Number(x.minUnits) || 0)} uds` });
+    const from = `desde ${fmtNum(Number(x.minUnits) || 0)} uds`;
+    if (Promos.state(x) !== 'Vigente') return skipped.push(Promos.state(x).toLowerCase());
+    if (x.type === 'volume_pct') {
+      const d = pctOf(x.value);
+      return !(d >= 0 && d <= 0.9) ? skipped.push(`valor inválido (${x.value})`) : ok.push({ d, rule: `${round2(d * 100)}% ${from}` });
+    }
+    if (x.type === 'unit_price') {
+      // Precio promocional fijo: descuento implícito sobre el precio de lista (sin modificar el precio)
+      const up = Number(String(x.value ?? '').replace(',', '.').replace('$', '').trim());
+      if (!(lp > 0) || !Number.isFinite(up) || up < 0) return skipped.push(`precio inválido (${x.value})`);
+      const d = Math.max(0, (lp - up) / lp);
+      return d > 0.9 ? skipped.push(`precio ${fmtMoney(up)} fuera de rango`) : ok.push({ d, rule: `${fmtMoney(up)}/ud ${from} (${round2(d * 100)}%)` });
+    }
+    skipped.push('tipo desconocido');
   });
+  // Un solo descuento por SKU: el mayor entre % y precio fijo (no se suman)
   const best = ok.sort((a, b) => b.d - a.d)[0];
-  return { disc: best?.d ?? 0, rule: best?.rule ?? 'sin promo % vigente', skipped };
+  return { disc: best?.d ?? 0, rule: best?.rule ?? 'sin promo vigente', skipped };
 };
 const skuMaxDiscount = p => skuDiscountInfo(p).disc;
 const Inventory = {
@@ -4724,12 +4909,197 @@ const Inventory = {
     const neg = d.rows.filter(x => x.net < x.cost);
     const below = d.rows.filter(x => x.price < x.unitCost);
     const ign = d.rows.reduce((t, x) => t + x.skipped.length, 0);
-    $('#invNote').textContent = `Descuento máximo por SKU: la promo % vigente más alta (0–90 %), sin acumular. ${fmtNum(d.withPromo)} de ${fmtNum(d.skus)} SKU con promo${ign ? `; ${fmtNum(ign)} promos ignoradas (no vigentes, no % o valor inválido)` : ''}.${neg.length ? ` Margen negativo en ${fmtNum(neg.length)} SKU${below.length ? `, ${fmtNum(below.length)} con precio de lista menor que su costo` : ''}: revisa el detalle.` : ''}`;
+    $('#invNote').textContent = `Descuento máximo por SKU: la promo vigente más fuerte (% o precio fijo, hasta 90 %), sin acumular. ${fmtNum(d.withPromo)} de ${fmtNum(d.skus)} SKU con promo${ign ? `; ${fmtNum(ign)} promos ignoradas (no vigentes o valor inválido)` : ''}.${neg.length ? ` Margen negativo en ${fmtNum(neg.length)} SKU${below.length ? `, ${fmtNum(below.length)} con precio de lista menor que su costo` : ''}: revisa el detalle.` : ''}`;
     $('#invTable').innerHTML = d.rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Stock</th><th class="num">Precio</th><th class="num">Costo u.</th><th class="num">Costo</th><th class="num">Venta bruta</th><th class="num">Desc. máx.</th><th>Regla usada</th><th class="num">Venta c/desc.</th><th class="num">Margen</th></tr></thead>
       <tbody>${[...d.rows].sort((a, b) => (a.net - a.cost) - (b.net - b.cost)).map(x => `<tr${x.net < x.cost ? ' class="neg-row"' : ''}><td>${esc(x.sku)}</td><td class="name">${esc(x.name)}</td><td class="num">${fmtNum(x.stock)}</td><td class="num">${fmtMoney(x.price)}</td><td class="num ${x.price < x.unitCost ? 'neg' : ''}">${fmtMoney(x.unitCost)}</td><td class="num">${fmtMoney(x.cost)}</td><td class="num">${fmtMoney(x.gross)}</td><td class="num">${(x.disc * 100).toFixed(1)}%</td><td class="name"><small>${esc(x.rule)}${x.skipped.length ? ` · ignoradas: ${esc(x.skipped.join(', '))}` : ''}</small></td><td class="num">${fmtMoney(x.net)}</td><td class="num ${x.net - x.cost < 0 ? 'neg' : ''}">${fmtMoney(x.net - x.cost)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(d.units)}</td><td></td><td></td><td class="num">${fmtMoney(d.cost)}</td><td class="num">${fmtMoney(d.gross)}</td><td class="num">${d.gross ? ((1 - d.net / d.gross) * 100).toFixed(1) : '0.0'}%</td><td></td><td class="num">${fmtMoney(d.net)}</td><td class="num">${fmtMoney(d.net - d.cost)}</td></tr></tfoot>` : '';
   }
 };
+const Report = {
+  def: null, sort: { key: '', dir: 1 }, last: null,
+  open(def) {
+    Report.def = def;
+    Report.sort = { key: def.sortKey ?? '', dir: def.sortDir ?? 1 };
+    $('#reportTitle').textContent = def.title;
+    $('#reportFilters').innerHTML = def.filters();
+    def.init?.();
+    Report.render();
+    $('#reportModal').showModal();
+  },
+  values: () => Object.fromEntries([...$('#reportFilters').querySelectorAll('[name]')].map(el => [el.name, el.value])),
+  fmt: (v, t) => t === 'money' ? fmtMoney(v) : t === 'num' ? fmtNum(v) : t === 'pct' ? `${(v * 100).toFixed(1)}%` : t === 'date' ? fmtDate(v) : esc(v ?? ''),
+  render() {
+    const d = Report.last = Report.def.compute(Report.values());
+    const { key, dir } = Report.sort;
+    const col = d.cols.find(c => c.key === key);
+    const rows = col ? [...d.rows].sort((a, b) => (col.type && col.type !== 'text' && col.type !== 'date' ? (a[key] || 0) - (b[key] || 0) : String(a[key] ?? '').localeCompare(String(b[key] ?? ''), 'es', { numeric: true })) * dir) : d.rows;
+    $('#reportKpis').innerHTML = d.kpis.map(([k, v, sub]) => `<div class="card"><span>${k}</span><strong>${v}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`).join('');
+    $('#reportTable').innerHTML = rows.length ? `<thead><tr>${d.cols.map(c => `<th data-sort="${c.key}" class="${c.type && c.type !== 'text' && c.type !== 'date' ? 'num' : ''}"${c.key === key ? ` aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}>${esc(c.label)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr>${d.cols.map(c => `<td class="${c.type && c.type !== 'text' && c.type !== 'date' ? 'num' : c.wide ? 'txt' : ''} ${c.neg && r[c.key] < 0 ? 'neg' : ''}">${Report.fmt(r[c.key], c.type)}</td>`).join('')}</tr>`).join('')}</tbody>`
+      : `<tbody><tr><td>${emptyState('Sin datos', 'Ningún registro coincide con los filtros.')}</td></tr></tbody>`;
+    $('#reportCount').textContent = `${fmtNum(rows.length)} registros`;
+    Report.rows = rows;
+    $('#reportTable').parentElement.scrollLeft = 0;
+  },
+  export() {
+    const d = Report.last;
+    if (!d) return;
+    exportBook(Report.def.file, d.summary, Report.rows.map(r => Object.fromEntries(d.cols.map(c => [c.label, c.type === 'pct' ? round2((r[c.key] || 0) * 100) : c.type === 'date' ? fmtDate(r[c.key]) : r[c.key] ?? '']))));
+  }
+};
+$('#reportFilters').addEventListener('input', () => Report.render());
+$('#reportFilters').addEventListener('change', () => Report.render());
+$('#reportTable').addEventListener('click', e => {
+  const th = e.target.closest('th[data-sort]');
+  if (!th) return;
+  Report.sort = { key: th.dataset.sort, dir: Report.sort.key === th.dataset.sort ? -Report.sort.dir : (th.classList.contains('num') ? -1 : 1) };
+  Report.render();
+});
+$('#reportExport').addEventListener('click', () => Report.export());
+
+// Clientes: búsqueda normalizada + periodo calculado sobre las ventas cargadas (solo lectura)
+const Customers = {
+  sel: '',
+  range() {
+    const v = $('#custPeriod').value, t = today();
+    $('#custFrom').closest('label').hidden = $('#custTo').closest('label').hidden = v !== 'range';
+    if (v === 'today') return [t, t];
+    if (v === '7' || v === '30') return [addDays(t, -(Number(v) - 1)), t];
+    if (v === 'month') return [`${t.slice(0, 8)}01`, t];
+    if (v === 'range') return [$('#custFrom').value, $('#custTo').value];
+    return ['', ''];
+  },
+  salesOf(c, [from, to]) {
+    const k = normPhone(c.phone).length >= 7 ? phoneKey(c.phone) : '';
+    return DB.sales.filter(s => s.status !== 'voided' && (s.customerId === c.id || (k && phoneKey(s.phone) === k)) && (!from || s.date >= from) && (!to || s.date <= to))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(Sales.number(b)).localeCompare(String(Sales.number(a)), 'es', { numeric: true }));
+  },
+  rows() {
+    const q = norm($('#custQ').value), d = normPhone($('#custQ').value), rg = Customers.range();
+    return DB.customers.filter(c => !q || norm(c.name).includes(q) || (d.length >= 3 && normPhone(c.phone).includes(d))).map(c => {
+      const sales = Customers.salesOf(c, rg);
+      return { c, sales, orders: sales.length, total: round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0)), balance: round2(sales.reduce((t, s) => t + (Number(s.balanceDue) || 0), 0)), last: sales[0]?.date ?? '' };
+    }).filter(r => r.orders || q || $('#custPeriod').value === 'all').sort((a, b) => b.total - a.total || String(a.c.name).localeCompare(String(b.c.name), 'es'));
+  },
+  open() {
+    Customers.sel = '';
+    if (!$('#custFrom').value) $('#custFrom').value = addDays(today(), -29);
+    if (!$('#custTo').value) $('#custTo').value = today();
+    Customers.render();
+    $('#custModal').showModal();
+    $('#custQ').focus();
+  },
+  render() {
+    const rows = Customers.rows();
+    const tot = round2(rows.reduce((t, r) => t + r.total, 0)), orders = rows.reduce((t, r) => t + r.orders, 0);
+    $('#custKpis').innerHTML = [['Clientes con compras', fmtNum(rows.filter(r => r.orders).length)], ['Pedidos', fmtNum(orders)], ['Total', fmtMoney(tot)], ['Ticket promedio', fmtMoney(orders ? tot / orders : 0)]].map(([k, v]) => `<div class="card"><span>${k}</span><strong>${v}</strong></div>`).join('');
+    $('#custTable').innerHTML = rows.length ? `<thead><tr><th>Cliente</th><th>Teléfono</th><th class="num">Pedidos</th><th class="num">Total</th><th class="num">Saldo</th><th>Última compra</th></tr></thead>
+      <tbody>${rows.map(r => `<tr data-cust-row="${esc(r.c.id)}" aria-selected="${r.c.id === Customers.sel}"><td class="txt">${esc(r.c.name || 'Sin nombre')}</td><td>${esc(r.c.phone || '')}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.total)}</td><td class="num ${r.balance > 0 ? 'neg' : ''}">${fmtMoney(r.balance)}</td><td>${r.last ? fmtDate(r.last) : '—'}</td></tr>`).join('')}</tbody>`
+      : `<tbody><tr><td>${emptyState('Sin clientes', 'Nadie coincide con la búsqueda o el periodo.')}</td></tr></tbody>`;
+    Customers.detail();
+  },
+  detail() {
+    const c = DB.customers.find(x => x.id === Customers.sel);
+    $('#custDetail').hidden = !c;
+    if (!c) return;
+    const sales = Customers.salesOf(c, Customers.range());
+    const tot = round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0));
+    const units = sales.reduce((t, s) => t + DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0), 0);
+    $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small></div>
+      <div class="btn-row"><button type="button" class="btn primary" data-cust-pos>Usar en POS</button><button type="button" class="btn" data-cust-copy>Copiar</button><button type="button" class="btn" data-cust-export>Exportar</button></div></header>
+      ${sales.length ? `<div class="table-wrap"><table class="table compact report-table"><thead><tr><th>Folio</th><th>Fecha</th><th class="num">Uds</th><th class="num">Total</th><th class="num">Saldo</th><th>Estado</th></tr></thead><tbody>${sales.map(s => `<tr data-sale-open="${esc(s.id)}"><td>${esc(Sales.number(s))}</td><td>${fmtDate(s.date)}</td><td class="num">${fmtNum(DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0))}</td><td class="num">${fmtMoney(s.total)}</td><td class="num">${fmtMoney(s.balanceDue)}</td><td>${esc(STATUS[s.status] ?? s.status)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sync-note">Sin compras en este periodo.</p>'}`;
+  },
+  periodText() { const [f, t] = Customers.range(); return f || t ? `${fmtDate(f) || '…'} – ${fmtDate(t) || '…'}` : 'Todo'; },
+  lines(c) {
+    const sales = Customers.salesOf(c, Customers.range());
+    return { sales, text: [`Cliente: ${c.name} · ${c.phone || ''}`, `Periodo: ${Customers.periodText()}`, `Pedidos: ${sales.length} · Total ${fmtMoney(sales.reduce((t, s) => t + (Number(s.total) || 0), 0))}`, ...sales.map(s => `• ${Sales.number(s)} · ${fmtDate(s.date)} · ${fmtMoney(s.total)} · ${STATUS[s.status] ?? s.status}`)].join('\n') };
+  },
+  async copy(c) {
+    const { text } = Customers.lines(c);
+    try { await navigator.clipboard.writeText(text); } catch { const ta = Object.assign(document.createElement('textarea'), { value: text }); $('#custModal').append(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    toast('Historial copiado');
+  },
+  export(c) {
+    const { sales } = Customers.lines(c);
+    exportBook(`cliente-${fileSlug(c.name || c.phone || 'cliente')}`, [['Cliente', c.name || ''], ['Teléfono', c.phone || ''], ['Dirección', c.address || ''], ['Periodo', Customers.periodText()], ['Pedidos', sales.length], ['Total', round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0))], ['Saldo', round2(sales.reduce((t, s) => t + (Number(s.balanceDue) || 0), 0))]],
+      sales.map(s => ({ Folio: Sales.number(s), Fecha: fmtDate(s.date), Unidades: DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0), Total: Number(s.total) || 0, Pagado: Number(s.paidTotal) || 0, Saldo: Number(s.balanceDue) || 0, Estado: STATUS[s.status] ?? s.status })));
+  }
+};
+$('#openCustomers').addEventListener('click', Customers.open);
+['#custQ', '#custPeriod', '#custFrom', '#custTo'].forEach(id => $(id).addEventListener('input', Customers.render));
+$('#custPeriod').addEventListener('change', Customers.render);
+$('#custModal').addEventListener('click', e => {
+  const row = e.target.closest('[data-cust-row]');
+  if (row) { Customers.sel = Customers.sel === row.dataset.custRow ? '' : row.dataset.custRow; return Customers.render(); }
+  const c = DB.customers.find(x => x.id === Customers.sel);
+  if (!c) return;
+  if (e.target.closest('[data-cust-copy]')) return Customers.copy(c);
+  if (e.target.closest('[data-cust-export]')) return Customers.export(c);
+  if (e.target.closest('[data-cust-pos]')) { $('#custModal').close(); showTab('pos'); Pos.pickCustomer(c.id); $('#posCustomer').scrollIntoView({ block: 'start' }); return; }
+  const so = e.target.closest('[data-sale-open]');
+  if (so) { $('#custModal').close(); Sales.open(so.dataset.saleOpen); }
+});
+
+const FullSales = {
+  title: 'Ventas completas', file: 'ventas-completas', sortKey: 'date', sortDir: -1,
+  filters: () => `<label class="field">Desde<input type="date" name="from"></label><label class="field">Hasta<input type="date" name="to"></label>
+    <label class="field">Estado<select name="status"><option value="">Todas (sin anuladas)</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}<option value="all">Todas + anuladas</option></select></label>
+    <label class="field">Buscar<input type="search" name="q" placeholder="Cliente, folio o teléfono"></label>`,
+  init() { const f = $('#reportFilters'); f.querySelector('[name=from]').value = $('#dashFrom').value || addDays(today(), -29); f.querySelector('[name=to]').value = $('#dashTo').value || today(); },
+  compute(v) {
+    const q = norm(v.q);
+    const list = DB.sales.filter(s => (!v.from || s.date >= v.from) && (!v.to || s.date <= v.to)
+      && (v.status === 'all' ? true : v.status ? s.status === v.status : s.status !== 'voided')
+      && (!q || norm(`${Sales.number(s)} ${s.customerName} ${s.phone}`).includes(q)));
+    const rows = list.map(s => {
+      const items = DB.sale_items.filter(i => i.saleId === s.id);
+      const pays = DB.payments.filter(p => p.saleId === s.id);
+      return { folio: Sales.number(s), date: s.date, customer: s.customerName, phone: s.phone, status: STATUS[s.status] ?? s.status, units: items.reduce((t, i) => t + (Number(i.qty) || 0), 0),
+        subtotal: Number(s.subtotal) || 0, disc: round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)), fee: Number(s.deliveryFee) || 0, total: Number(s.total) || 0,
+        paid: Number(s.paidTotal) || 0, balance: Number(s.balanceDue) || 0, commission: Number(s.commissionAmount) || 0, methods: [...new Set(pays.map(p => p.method))].join(', '), operator: s.operatorName || '', delivery: s.deliveryNameAtSale || '' };
+    });
+    const valid = rows.filter(r => r.status !== STATUS.voided);
+    const sum = k => round2(valid.reduce((t, r) => t + r[k], 0));
+    const n = valid.length, total = sum('total');
+    const summary = [['Rango', `${fmtDate(v.from)} – ${fmtDate(v.to)}`], ['Ventas', n], ['Unidades', valid.reduce((t, r) => t + r.units, 0)], ['Subtotal', sum('subtotal')], ['Descuentos', sum('disc')], ['Envíos', sum('fee')], ['Total', total], ['Cobrado', sum('paid')], ['Pendiente', sum('balance')], ['Ticket promedio', n ? round2(total / n) : 0], ['Comisiones', sum('commission')]];
+    return {
+      summary,
+      kpis: [['Ventas', fmtNum(n), `${fmtNum(summary[2][1])} uds`], ['Total', fmtMoney(total), `Ticket prom. ${fmtMoney(summary[9][1])}`], ['Cobrado', fmtMoney(sum('paid')), `Pendiente ${fmtMoney(sum('balance'))}`], ['Descuentos', fmtMoney(sum('disc')), `Envíos ${fmtMoney(sum('fee'))}`], ...(can('view_commission') ? [['Comisiones', fmtMoney(sum('commission')), '']] : [])],
+      cols: [{ key: 'folio', label: 'Folio' }, { key: 'date', label: 'Fecha', type: 'date' }, { key: 'customer', label: 'Cliente', wide: true }, { key: 'phone', label: 'Teléfono' }, { key: 'status', label: 'Estado' }, { key: 'units', label: 'Uds', type: 'num' }, { key: 'subtotal', label: 'Subtotal', type: 'money' }, { key: 'disc', label: 'Descuentos', type: 'money' }, { key: 'fee', label: 'Envío', type: 'money' }, { key: 'total', label: 'Total', type: 'money' }, { key: 'paid', label: 'Pagado', type: 'money' }, { key: 'balance', label: 'Saldo', type: 'money' }, ...(can('view_commission') ? [{ key: 'commission', label: 'Comisión', type: 'money' }] : []), { key: 'methods', label: 'Método' }, { key: 'delivery', label: 'Envío tipo' }, { key: 'operator', label: 'Vendedor' }],
+      rows
+    };
+  }
+};
+const lastSupplier = id => [...DB.purchases].filter(p => p.productId === id && p.supplierNote).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0]?.supplierNote ?? '';
+const ProductDetail = {
+  title: 'Detalle de productos', file: 'detalle-productos', sortKey: 'sku', sortDir: 1,
+  filters: () => `<label class="field">Buscar<input type="search" name="q" placeholder="Nombre o SKU"></label>
+    <label class="field">Categoría<select name="cat"><option value="">Todas</option>${categories().map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+    <label class="field">Estado<select name="st"><option value="">Todos</option><option value="active">Activos</option><option value="stock">Con stock</option><option value="reorder">Por reponer</option></select></label>`,
+  compute(v) {
+    const q = norm(v.q);
+    const list = Catalog.sorted().filter(p => (!q || norm(`${p.name} ${p.sku}`).includes(q)) && (!v.cat || norm(p.category || 'General') === norm(v.cat))
+      && (v.st === 'active' ? p.active : v.st === 'stock' ? p.stockUnits > 0 : v.st === 'reorder' ? stockLevel(p)[0] !== 'ok' : true));
+    const rows = list.map(p => {
+      const st = Number(p.stockUnits) || 0, lp = Number(p.listPrice) || 0, cu = Number(p.avgCostUnit) || 0, { disc, rule } = skuDiscountInfo(p);
+      const promoPrice = round2(lp * (1 - disc));
+      return { sku: p.sku, name: p.name, cat: p.category || 'General', supplier: lastSupplier(p.id), active: p.active ? 'Activo' : 'Inactivo', stock: st, cost: cu, price: lp, disc, rule, promoPrice,
+        margin: lp ? (lp - cu) / lp : 0, marginDisc: promoPrice ? (promoPrice - cu) / promoPrice : 0, invCost: round2(st * cu), invGross: round2(st * lp), invNet: round2(st * promoPrice) };
+    });
+    const sum = k => round2(rows.reduce((t, r) => t + r[k], 0));
+    const units = rows.reduce((t, r) => t + r.stock, 0);
+    const summary = [['Productos', rows.length], ['Unidades en stock', units], ['Costo inventario', sum('invCost')], ['Venta bruta', sum('invGross')], ['Venta con desc. máximo', sum('invNet')], ['Margen bruto', round2(sum('invGross') - sum('invCost'))], ['Margen con desc. máximo', round2(sum('invNet') - sum('invCost'))]];
+    return {
+      summary,
+      kpis: [['Productos', fmtNum(rows.length), `${fmtNum(units)} uds`], ['Costo', fmtMoney(sum('invCost')), ''], ['Venta bruta', fmtMoney(sum('invGross')), `Margen ${fmtMoney(summary[5][1])}`], ['Con desc. máximo', fmtMoney(sum('invNet')), `Margen ${fmtMoney(summary[6][1])}`]],
+      cols: [{ key: 'sku', label: 'SKU' }, { key: 'name', label: 'Producto', wide: true }, { key: 'cat', label: 'Categoría' }, { key: 'supplier', label: 'Proveedor' }, { key: 'active', label: 'Estado' }, { key: 'stock', label: 'Stock', type: 'num' }, { key: 'cost', label: 'Costo u.', type: 'money' }, { key: 'price', label: 'Precio', type: 'money' }, { key: 'disc', label: 'Desc. máx.', type: 'pct' }, { key: 'promoPrice', label: 'Precio c/desc.', type: 'money' }, { key: 'margin', label: 'Margen %', type: 'pct', neg: true }, { key: 'marginDisc', label: 'Margen c/desc. %', type: 'pct', neg: true }, { key: 'invCost', label: 'Valor costo', type: 'money' }, { key: 'invNet', label: 'Valor c/desc.', type: 'money' }, { key: 'rule', label: 'Regla desc.', wide: true }],
+      rows
+    };
+  }
+};
+$('#openFullSales').addEventListener('click', () => Report.open(FullSales));
+$('#openProductDetail').addEventListener('click', () => { if (guard('view_costs')) Report.open(ProductDetail); });
+
 const ByProduct = {
   rows() {
     const from = $('#bpFrom').value, to = $('#bpTo').value;
