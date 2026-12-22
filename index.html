@@ -162,6 +162,12 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 #saleModal .modal-body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 #saleModal::backdrop{background:rgb(8 24 20 / .35)}
 .sale-note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.addr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.addr .full{grid-column:1/-1}
+.addr .field{min-width:0}
+.cust-suggest b.addr-hit{font-weight:700}
+.cust-suggest button>span{display:grid;min-width:0}
+.cust-suggest button>span small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -687,7 +693,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <section class="card pos-customer" id="posCustomer" aria-label="Cliente y envío">
       <h2 class="pos-step">1 · Cliente y envío</h2>
         <div class="card-body" id="customerBlock" data-mode="empty">
-          <label class="field">Cliente (nombre o teléfono)<span class="tel"><select form="saleForm" name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input form="saleForm" type="search" name="phone" role="combobox" aria-autocomplete="list" aria-controls="custSuggest" aria-expanded="false" placeholder="Nombre o 7777-8888" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search"></span></label>
+          <label class="field">Cliente (nombre, teléfono o dirección)<span class="tel"><select form="saleForm" name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input form="saleForm" type="search" name="phone" role="combobox" aria-autocomplete="list" aria-controls="custSuggest" aria-expanded="false" placeholder="Nombre, teléfono o q5 15 8" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search"></span></label>
           <datalist id="customerPhones"></datalist>
           <div class="cust-suggest" id="custSuggest" hidden></div>
           <button type="button" class="btn new-cust-btn" id="newCustomerBtn">+ Nuevo cliente</button>
@@ -695,7 +701,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
           <p class="customer-status new" id="customerStatus" aria-live="polite" hidden></p>
           <div id="customerFields" hidden>
             <label class="field">Nombre<input form="saleForm" name="name" autocomplete="off" maxlength="60"></label>
-            <label class="field">Dirección<input form="saleForm" name="address" autocomplete="off" maxlength="160"></label>
+            <input type="hidden" form="saleForm" name="address"><div class="addr" data-addr="saleForm"></div>
             <details id="notesBlock"><summary>Notas (opcional)</summary><label class="field">Notas<input form="saleForm" name="notes" autocomplete="off" maxlength="160"></label></details>
           </div>
         </div>
@@ -1237,7 +1243,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
   <div class="modal-body">
     <div class="filters cust-filters">
-      <label class="field">Buscar<input type="search" id="custQ" placeholder="Nombre o teléfono" autocomplete="off"></label>
+      <label class="field">Buscar<input type="search" id="custQ" placeholder="Nombre, teléfono o dirección (q5 15 8)" autocomplete="off"></label>
       <label class="field">Periodo<select id="custPeriod"><option value="today">Hoy</option><option value="7">Últimos 7 días</option><option value="30" selected>Últimos 30 días</option><option value="month">Mes actual</option><option value="range">Rango</option><option value="all">Todo</option></select></label>
       <label class="field" hidden>Desde<input type="date" id="custFrom"></label>
       <label class="field" hidden>Hasta<input type="date" id="custTo"></label>
@@ -1258,7 +1264,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div class="modal-body">
       <label class="field">Nombre<input name="name" maxlength="60" autocomplete="off" autocapitalize="words" required></label>
       <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" inputmode="tel" maxlength="20" autocomplete="off" required></span></label>
-      <label class="field">Dirección (opcional)<input name="address" maxlength="160" autocomplete="off"></label>
+      <input type="hidden" name="address"><div class="addr" data-addr></div>
       <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
     </div>
     <div class="modal-foot doc-actions"><button class="btn primary" id="newCustSave">Guardar cliente</button></div>
@@ -1270,7 +1276,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div class="sv-title"><h2 id="svTitle">Ventas</h2><button type="button" class="btn primary" id="svExport">Exportar Excel</button><button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="sv-kpis" id="svKpis"></div>
     <div class="sv-filters">
-      <input type="search" id="svQ" placeholder="Folio, cliente, teléfono o SKU" aria-label="Buscar">
+      <input type="search" id="svQ" placeholder="Folio, cliente, teléfono, dirección o SKU" aria-label="Buscar">
       <label>Desde<input type="date" id="svFrom"></label>
       <label>Hasta<input type="date" id="svTo"></label>
       <select id="svMethod" aria-label="Método de pago"></select>
@@ -1310,7 +1316,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" list="customerPhones" inputmode="tel" maxlength="20" autocomplete="off"></span></label>
         <label class="field">Cliente<input name="name" maxlength="60" autocomplete="off"></label>
       </div>
-      <label class="field">Dirección<input name="address" maxlength="160" autocomplete="off"></label>
+      <input type="hidden" name="address"><div class="addr" data-addr></div>
       <label class="field">Fecha de entrega<input type="date" name="deliveryDate"></label>
       <div class="res-add">
         <label class="field">Producto<select name="pick"></select></label>
@@ -2869,6 +2875,103 @@ const fillCategorySelect = (el, all = 'Todas las categorías') => {
   el.value = cats.includes(cur) ? cur : '';
 };
 const customerIdFor = phone => normPhone(phone).length >= 7 ? `CUS_${phoneKey(phone)}` : uid();
+/* ===== Dirección residencial estructurada (serializada en la columna address) ===== */
+const Addr = {
+  KE: 'cervecheros_etapas', KQ: 'cervecheros_quartiers',
+  stored: k => { try { return JSON.parse(LS.getItem(k) || '[]'); } catch { return []; } },
+  add(k, v) { const l = Addr.stored(k); if (!l.some(x => norm(x) === norm(v))) { l.push(v); LS.setItem(k, JSON.stringify(l)); } },
+  etapas() { return uniqueNorm(['Marsella I', 'Marsella II', ...Addr.stored(Addr.KE), ...DB.customers.map(c => Addr.parse(c.address).etapa)]); },
+  quartiers() {
+    const q = uniqueNorm([...Array.from({ length: 14 }, (_, i) => `Q${i + 1}`), ...Addr.stored(Addr.KQ), ...DB.customers.map(c => Addr.parse(c.address).q && `Q${Addr.parse(c.address).q}`)]);
+    return q.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  },
+  pol: v => String(v ?? '').replace(/^\s*(pol[ií]gono|pol\.?|p(?=\s*\d))\s*/i, '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6),
+  casa: v => String(v ?? '').replace(/\D/g, '').slice(0, 5),
+  parse(str) {
+    const t = String(str ?? '').trim();
+    const o = { etapa: '', q: '', pol: '', casa: '', ref: '' };
+    if (!t) return o;
+    let rest = t;
+    const take = (re, f) => { const m = re.exec(rest); if (m) { f(m); rest = rest.replace(m[0], ' '); } return !!m; };
+    take(/\bref(?:erencia)?\s*[:.]\s*(.+)$/i, m => { o.ref = m[1].trim(); });
+    take(/\bmarsella\s*(ii|2|i|1)\b/i, m => { o.etapa = `Marsella ${/^(ii|2)$/i.test(m[1]) ? 'II' : 'I'}`; })
+      || [...Addr.stored(Addr.KE)].sort((a, b) => b.length - a.length).some(e => take(new RegExp(e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), () => { o.etapa = e; }));
+    take(/\bq(?:uartier)?\s*[-.:#]?\s*(\d{1,2})\b/i, m => { o.q = String(Number(m[1])); });
+    take(/\bpol(?:[ií]gono)?\.?\s*[-.:#]?\s*([a-z0-9]{1,6})\b/i, m => { o.pol = m[1].toUpperCase(); });
+    take(/\b(?:casa|cs)\s*[-.:#]?\s*(\d{1,5})\b|#\s*(\d{1,5})\b/i, m => { o.casa = m[1] ?? m[2]; });
+    const left = rest.replace(/[·,;|\-–]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (left && !o.ref) o.ref = left;
+    return o;
+  },
+  serialize: o => [o.etapa, o.q && `Q${o.q}`, o.pol && `Pol ${o.pol}`, o.casa && `Casa ${o.casa}`, o.ref && `Ref: ${o.ref}`].filter(Boolean).join(' · '),
+  pretty(str) {
+    const o = Addr.parse(str);
+    if (!o.etapa && !o.q && !o.pol && !o.casa) return String(str ?? '');
+    return [o.etapa, o.q && `Quartier ${o.q}`, o.pol && `Polígono ${o.pol}`, o.casa && `Casa ${o.casa}`].filter(Boolean).join(', ') + (o.ref ? ` (Ref: ${o.ref})` : '');
+  },
+  code(str) { const o = Addr.parse(str); return o.q || o.pol || o.casa ? `q${o.q}${o.pol}${o.casa}`.toLowerCase() : ''; },
+  opts(list, cur, label) { return `<option value="">—</option>${list.map(v => `<option${norm(v) === norm(cur) ? ' selected' : ''}>${esc(v)}</option>`).join('')}<option value="__new">+ ${label}</option>`; },
+  render(root, o) {
+    root.innerHTML = `<label class="field">Etapa<select data-k="etapa">${Addr.opts(Addr.etapas(), o.etapa, 'Agregar etapa')}</select></label>
+      <label class="field">Quartier<select data-k="q">${Addr.opts(Addr.quartiers(), o.q && `Q${o.q}`, 'Agregar quartier')}</select></label>
+      <label class="field">Polígono<input data-k="pol" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9]*" maxlength="20" value="${esc(o.pol)}" placeholder="15"></label>
+      <label class="field">Casa<input data-k="casa" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]*" maxlength="12" value="${esc(o.casa)}" placeholder="8"></label>
+      <label class="field full">Referencia (opcional)<input data-k="ref" maxlength="80" autocomplete="off" value="${esc(o.ref)}" placeholder="Portón negro, frente al parque"></label>`;
+  },
+  read(root) {
+    const v = k => root.querySelector(`[data-k=${k}]`).value;
+    return { etapa: v('etapa'), q: v('q').replace(/^q/i, ''), pol: Addr.pol(v('pol')), casa: Addr.casa(v('casa')), ref: v('ref').trim().replace(/\s+/g, ' ') };
+  },
+  mount(root, hidden) {
+    const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    let writing = false;
+    Object.defineProperty(hidden, 'value', { get() { return native.get.call(this); }, set(v) { native.set.call(this, v); if (!writing) Addr.render(root, Addr.parse(v)); } });
+    const write = () => { writing = true; hidden.value = Addr.serialize(Addr.read(root)); writing = false; };
+    root.addEventListener('input', e => {
+      const k = e.target.dataset.k;
+      if (k === 'pol' || k === 'casa') { const c = Addr[k](e.target.value); if (c !== e.target.value) e.target.value = c; }
+      write();
+    });
+    root.addEventListener('change', e => {
+      const sel = e.target;
+      if (sel.value !== '__new') return write();
+      const kind = sel.dataset.k === 'etapa' ? 'etapa' : 'quartier';
+      let v = (prompt(`Nombre de la nueva ${kind}`) || '').trim().replace(/\s+/g, ' ');
+      if (kind === 'quartier' && v) v = `Q${v.replace(/^q(uartier)?\s*/i, '').replace(/\D/g, '')}`;
+      if (!v || v === 'Q') { sel.value = ''; return write(); }
+      Addr.add(kind === 'etapa' ? Addr.KE : Addr.KQ, v);
+      const o = { ...Addr.read(root), [sel.dataset.k]: sel.dataset.k === 'q' ? v.slice(1) : v };
+      Addr.render(root, o);
+      write();
+    });
+    hidden.form?.addEventListener('reset', () => setTimeout(() => { hidden.value = ''; }, 0));
+    Addr.render(root, Addr.parse(hidden.value));
+  }
+};
+// Búsqueda de clientes: dirección (código compacto), teléfono y nombre; menor puntaje = más relevante
+const custScore = (c, raw) => {
+  const q = norm(raw).trim();
+  if (!q) return null;
+  const cq = q.replace(/[^a-z0-9]/g, '');
+  const onlyDigits = /^[\d\s()+-]+$/.test(raw.trim()), digits = normPhone(raw);
+  const code = Addr.code(c.address), name = norm(c.name), hay = `${name} ${norm(c.address)} ${normPhone(c.phone)} ${code}`;
+  const qp = /^q?\s*(\d{1,2})[\s,·-]+(?:pol\w*\s*)?([a-z0-9]{1,6})(?:[\s,·-]+(?:casa\s*)?(\d{1,5}))?$/.exec(q);
+  if (qp) { const o = Addr.parse(c.address); if (o.q === String(Number(qp[1])) && norm(o.pol) === qp[2] && (!qp[3] || o.casa === qp[3])) return -2; }
+  const qo = Addr.parse(raw);
+  if (qo.q || qo.pol || qo.casa || qo.etapa) {
+    const o = Addr.parse(c.address);
+    const ok = (!qo.q || o.q === qo.q) && (!qo.pol || norm(o.pol) === norm(qo.pol)) && (!qo.casa || o.casa === qo.casa) && (!qo.etapa || norm(o.etapa) === norm(qo.etapa));
+    if (ok) return -1;
+    if (!norm(c.name).includes(q)) return null;
+  }
+  if (code && cq.length >= 2 && code === cq) return 0;
+  if (onlyDigits && digits.length >= 7 && phoneKey(c.phone) === phoneKey(raw)) return 0;
+  if (code && cq.length >= 2 && /\d/.test(cq) && code.startsWith(cq)) return 1;
+  if (onlyDigits && digits.length >= 3 && normPhone(c.phone).includes(digits)) return 2;
+  const toks = q.split(/\s+/).filter(Boolean);
+  if (toks.every(t => hay.includes(t) || (code && /\d/.test(t) && code.includes(t.replace(/[^a-z0-9]/g, ''))))) return name.startsWith(q) ? 3 : 4;
+  return null;
+};
 const findCustomer = phone => {
   const key = phoneKey(phone);
   return normPhone(phone).length >= 7 ? DB.customers.find(c => phoneKey(c.phone) === key) ?? null : null;
@@ -3647,7 +3750,7 @@ const Pos = {
     const c = findCustomer(Phone.compose(f));
     const m = Delivery.get(f.deliveryMethodId.value) ?? Delivery.def();
     const t = Pos.totals();
-    $('#checkoutWho').innerHTML = `<div><b>${esc(c?.name || f.name.value.trim())}</b><small>${esc(Phone.compose(f))} · ${esc(c?.address || f.address.value.trim() || 'Sin dirección')}</small><small>${esc(m?.name ?? 'Retiro')} · ${fmtMoney(t.deliveryFee)}</small></div><button type="button" class="btn" id="whoChange">Cambiar</button>`;
+    $('#checkoutWho').innerHTML = `<div><b>${esc(c?.name || f.name.value.trim())}</b><small>${esc(Phone.compose(f))} · ${esc(Addr.pretty(c?.address || f.address.value.trim()) || 'Sin dirección')}</small><small>${esc(m?.name ?? 'Retiro')} · ${fmtMoney(t.deliveryFee)}</small></div><button type="button" class="btn" id="whoChange">Cambiar</button>`;
   },
   feeUi() {
     const f = $('#saleForm').elements;
@@ -3757,12 +3860,12 @@ const Pos = {
     const d = normPhone(raw);
     const q = /[a-záéíóúñü]/i.test(raw) ? norm(raw) : '';
     const exact = !q && findCustomer(Phone.compose(f));
-    const list = exact ? [] : DB.customers.filter(c => normPhone(c.phone).length >= 7 && ((q.length >= 2 && norm(c.name).includes(q)) || (!q && d.length >= 3 && normPhone(c.phone).includes(d))))
-      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'es')).slice(0, 6);
+    const list = exact || raw.length < 2 ? [] : DB.customers.filter(c => normPhone(c.phone).length >= 7).map(c => [c, custScore(c, raw)]).filter(([, sc]) => sc !== null)
+      .sort((a, b) => a[1] - b[1] || String(a[0].name).localeCompare(String(b[0].name), 'es')).slice(0, 6).map(([c]) => c);
     const none = (q.length >= 2 || (!q && d.length >= 7)) && !list.length && !exact;
     $('#custSuggest').hidden = !list.length && !none;
     f.phone.setAttribute('aria-expanded', String(!$('#custSuggest').hidden));
-    $('#custSuggest').innerHTML = list.map(c => `<button type="button" role="option" data-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}</span><small>${esc(c.phone)}</small></button>`).join('')
+    $('#custSuggest').innerHTML = list.map(c => `<button type="button" role="option" data-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}${c.address ? `<small><b class="addr-hit">${esc(Addr.serialize(Addr.parse(c.address)))}</b></small>` : ''}</span><small>${esc(c.phone)}</small></button>`).join('')
       + (none ? `<button type="button" data-newcust><span>+ Registrar «${esc(raw)}»</span><small class="hint">cliente nuevo</small></button>` : '');
   },
   newCustomer() {
@@ -3809,8 +3912,9 @@ const Pos = {
   },
   matchPhone() {
     const f = $('#saleForm').elements;
-    const digits = normPhone(f.phone.value);
-    const c = findCustomer(Phone.compose(f));
+    const isPhone = /^[\d\s()+-]*$/.test(f.phone.value.trim());
+    const digits = isPhone ? normPhone(f.phone.value) : '';
+    const c = isPhone ? findCustomer(Phone.compose(f)) : null;
     const id = c ? c.id : digits.length >= 7 ? `new:${digits}` : '';
     if (id !== Pos.matchedId) {
       Pos.editingCustomer = false;
@@ -3821,7 +3925,7 @@ const Pos = {
     const mode = c ? 'known' : id ? 'new' : 'empty';
     $('#customerBlock').dataset.mode = mode;
     $('#customerCard').hidden = mode !== 'known';
-    if (c) $('#customerCard').innerHTML = `<div><strong>${esc(c.name)}</strong><span class="badge ok">Registrado</span><br><small>${esc(c.address || 'Sin dirección')} · ${fmtNum(DB.sales.filter(s => s.customerId === c.id && s.status !== 'voided').length)} compras</small>${c.notes ? `<small>${esc(c.notes)}</small>` : ''}</div>
+    if (c) $('#customerCard').innerHTML = `<div><strong>${esc(c.name)}</strong><span class="badge ok">Registrado</span><br><small>${esc(Addr.pretty(c.address) || 'Sin dirección')} · ${fmtNum(DB.sales.filter(s => s.customerId === c.id && s.status !== 'voided').length)} compras</small>${c.notes ? `<small>${esc(c.notes)}</small>` : ''}</div>
       <span class="card-acts"><button type="button" class="btn sm" id="editCustomer" aria-expanded="${Pos.editingCustomer}">${Pos.editingCustomer ? 'Listo' : 'Editar'}</button><button type="button" class="btn sm" id="changeCustomer">Cambiar</button></span>`;
     $('#customerFields').hidden = mode === 'empty' || (mode === 'known' && !Pos.editingCustomer);
     $('#posCustomer').toggleAttribute('data-collapsed', mode === 'known' && !Pos.editingCustomer);
@@ -4180,7 +4284,7 @@ const buildSaleReceipt = saleId => {
     `*${DB.config.businessName}* · Pedido ${folio}${voided ? ' (ANULADO)' : ''}`,
     `Fecha: ${fmtDate(s.date)}`,
     `Cliente: ${s.customerName}`,
-    `Dirección: ${address}`,
+    `Entrega: ${Addr.pretty(address)}`,
     '',
     ...items.map(i => `• ${i.qty} × ${i.name}: ${fmtMoney(i.lineTotal)}`),
     '',
@@ -4197,7 +4301,7 @@ const buildSaleReceipt = saleId => {
       <div><small>Folio</small><strong class="nw">${folio}</strong></div>
       <div><small>Fecha</small><strong class="nw">${fmtDate(s.date)}</strong></div>
       <div><small>Cliente</small><strong>${esc(s.customerName)}</strong> <span class="nw">${esc(s.phone)}</span></div>
-      <div><small>Dirección</small>${esc(address)}</div>
+      <div><small>Entrega</small>${esc(Addr.pretty(address))}</div>
     </div>
     <div class="kpis"><div><small>Total</small><strong>${fmtMoney(s.total)}</strong></div><div><small>Pagado</small><strong>${fmtMoney(s.paidTotal)}</strong></div><div><small>Saldo</small><strong>${fmtMoney(s.balanceDue)}</strong></div></div>
     <table class="items"><colgroup><col class="c-desc"><col class="c-qty"><col class="c-price"><col class="c-sub"></colgroup>
@@ -5106,7 +5210,8 @@ const Customers = {
   },
   rows() {
     const q = norm($('#custQ').value), d = normPhone($('#custQ').value), rg = Customers.range();
-    return DB.customers.filter(c => !q || norm(c.name).includes(q) || (d.length >= 3 && normPhone(c.phone).includes(d))).map(c => {
+    const raw = $('#custQ').value.trim();
+    return DB.customers.filter(c => !raw || custScore(c, raw) !== null).map(c => {
       const sales = Customers.salesOf(c, rg);
       return { c, sales, orders: sales.length, total: round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0)), balance: round2(sales.reduce((t, s) => t + (Number(s.balanceDue) || 0), 0)), last: sales[0]?.date ?? '' };
     }).filter(r => r.orders || q || $('#custPeriod').value === 'all').sort((a, b) => b.total - a.total || String(a.c.name).localeCompare(String(b.c.name), 'es'));
@@ -5155,6 +5260,7 @@ const Customers = {
       sales.map(s => ({ Folio: Sales.number(s), Fecha: fmtDate(s.date), Unidades: DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0), Total: Number(s.total) || 0, Pagado: Number(s.paidTotal) || 0, Saldo: Number(s.balanceDue) || 0, Estado: STATUS[s.status] ?? s.status })));
   }
 };
+$$('[data-addr]').forEach(root => Addr.mount(root, root.previousElementSibling));
 $('#openCustomers').addEventListener('click', Customers.open);
 $('#newCustForm').addEventListener('submit', Pos.saveNewCustomer);
 $('#custExport').addEventListener('click', () => {
@@ -5261,7 +5367,7 @@ const SalesView = {
   base() {
     const q = norm($('#svQ').value), d = normPhone($('#svQ').value), from = $('#svFrom').value, to = $('#svTo').value, m = $('#svMethod').value;
     return DB.sales.filter(s => (!from || s.date >= from) && (!to || s.date <= to)).map(s => ({ s, ...SalesView.info(s) }))
-      .filter(r => (!m || r.methods.some(x => norm(x) === norm(m))) && (!q || norm(`${Sales.number(r.s)} ${r.s.customerName} ${r.skus} ${r.items.map(i => i.name).join(' ')}`).includes(q) || (d.length >= 3 && normPhone(r.s.phone).includes(d))));
+      .filter(r => (!m || r.methods.some(x => norm(x) === norm(m))) && (!q || q.split(/\s+/).every(t => norm(`${Sales.number(r.s)} ${r.s.customerName} ${r.skus} ${r.items.map(i => i.name).join(' ')} ${r.s.address} ${Addr.code(r.s.address)}`).includes(t)) || (d.length >= 3 && /^[\d\s()+-]+$/.test($('#svQ').value.trim()) && normPhone(r.s.phone).includes(d)) || (Addr.code(r.s.address) && Addr.code(r.s.address).startsWith(q.replace(/[^a-z0-9]/g, '')))));
   },
   render() {
     const base = SalesView.base();
