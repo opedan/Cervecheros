@@ -119,6 +119,9 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 #custDetail header{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}
 #custDetail .btn-row{display:flex;flex-wrap:wrap;gap:6px}
 #custDetail .btn-row .btn{min-height:44px}
+.new-cust-btn{min-height:44px;justify-self:start}
+#customerBlock[data-mode=known] .new-cust-btn{display:none}
+.cust-suggest button small.hint{color:var(--muted,#666)}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -644,10 +647,10 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <section class="card pos-customer" id="posCustomer" aria-label="Cliente y envío">
       <h2 class="pos-step">1 · Cliente y envío</h2>
         <div class="card-body" id="customerBlock" data-mode="empty">
-          <label class="field">Teléfono<span class="tel"><select form="saleForm" name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input form="saleForm" type="tel" name="phone" list="customerPhones" inputmode="tel" placeholder="7777-8888" autocomplete="off"></span></label>
+          <label class="field">Cliente (nombre o teléfono)<span class="tel"><select form="saleForm" name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input form="saleForm" type="search" name="phone" role="combobox" aria-autocomplete="list" aria-controls="custSuggest" aria-expanded="false" placeholder="Nombre o 7777-8888" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search"></span></label>
           <datalist id="customerPhones"></datalist>
           <div class="cust-suggest" id="custSuggest" hidden></div>
-          <label class="field">O elige un cliente registrado<select form="saleForm" name="pickCustomer"><option value="">— Clientes registrados —</option></select></label>
+          <button type="button" class="btn new-cust-btn" id="newCustomerBtn">+ Nuevo cliente</button>
           <div class="customer-card" id="customerCard" hidden></div>
           <p class="customer-status new" id="customerStatus" aria-live="polite" hidden></p>
           <div id="customerFields" hidden>
@@ -1198,11 +1201,28 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <label class="field">Periodo<select id="custPeriod"><option value="today">Hoy</option><option value="7">Últimos 7 días</option><option value="30" selected>Últimos 30 días</option><option value="month">Mes actual</option><option value="range">Rango</option><option value="all">Todo</option></select></label>
       <label class="field" hidden>Desde<input type="date" id="custFrom"></label>
       <label class="field" hidden>Hasta<input type="date" id="custTo"></label>
+      <button type="button" class="btn primary" id="custExport">Exportar Excel</button>
     </div>
     <div class="kpis report-kpis" id="custKpis"></div>
     <div id="custDetail" hidden></div>
     <div class="table-wrap"><table class="table compact report-table" id="custTable"></table></div>
   </div>
+</dialog>
+
+<dialog class="modal" id="newCustModal" aria-labelledby="newCustTitle">
+  <div class="modal-head">
+    <h2 id="newCustTitle">Nuevo cliente</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <form id="newCustForm" novalidate>
+    <div class="modal-body">
+      <label class="field">Nombre<input name="name" maxlength="60" autocomplete="off" autocapitalize="words" required></label>
+      <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" inputmode="tel" maxlength="20" autocomplete="off" required></span></label>
+      <label class="field">Dirección (opcional)<input name="address" maxlength="160" autocomplete="off"></label>
+      <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
+    </div>
+    <div class="modal-foot doc-actions"><button class="btn primary" id="newCustSave">Guardar cliente</button></div>
+  </form>
 </dialog>
 
 <dialog class="modal sheet" id="resModal" aria-labelledby="resTitle">
@@ -3604,7 +3624,7 @@ const Pos = {
     Pos.matchPhone();
     const mode = $('#customerBlock').dataset.mode;
     const back = (el, msg) => { toast(msg, 'error'); $('#posCustomer').scrollIntoView({ block: 'start', behavior: 'smooth' }); el.focus(); };
-    if (mode === 'empty') return back(f.phone, 'Primero escribe el teléfono del cliente');
+    if (mode === 'empty') return back(f.phone, 'Primero elige el cliente (nombre o teléfono) o regístralo con «+ Nuevo cliente»');
     if (mode === 'new' && !f.name.value.trim()) return back(f.name, 'Escribe el nombre del cliente nuevo');
     if (!f.saleDate.value) f.saleDate.value = today();
     if (!f.payDate.value) f.payDate.value = f.saleDate.value;
@@ -3667,24 +3687,62 @@ const Pos = {
   fillPhones() {
     $('#customerPhones').innerHTML = [...DB.customers].sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))).slice(0, 200)
       .map(c => `<option value="${esc(c.phone)}" label="${esc(`${c.name} · ${c.address || 'sin dirección'}`)}"></option>`).join('');
-    $('#saleForm').elements.pickCustomer.innerHTML = '<option value="">— Clientes registrados —</option>' + [...DB.customers].filter(c => c.phone || c.name)
+    if ($('#saleForm').elements.pickCustomer) $('#saleForm').elements.pickCustomer.innerHTML = '<option value="">— Clientes registrados —</option>' + [...DB.customers].filter(c => c.phone || c.name)
       .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'es')).map(c => `<option value="${esc(c.id)}">${esc(c.name || 'Sin nombre')} · ${esc(c.phone || '')}</option>`).join('');
   },
   // Sugerencias propias (iPhone no muestra bien el datalist en campos de teléfono)
   suggest() {
     const f = $('#saleForm').elements;
-    const d = normPhone(f.phone.value);
-    const exact = findCustomer(Phone.compose(f));
-    const list = d.length >= 3 && !exact ? DB.customers.filter(c => normPhone(c.phone).includes(d)).slice(0, 5) : [];
-    $('#custSuggest').hidden = !list.length;
-    $('#custSuggest').innerHTML = list.map(c => `<button type="button" data-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}</span><small>${esc(c.phone)}</small></button>`).join('');
+    const raw = f.phone.value.trim();
+    const d = normPhone(raw);
+    const q = /[a-záéíóúñü]/i.test(raw) ? norm(raw) : '';
+    const exact = !q && findCustomer(Phone.compose(f));
+    const list = exact ? [] : DB.customers.filter(c => normPhone(c.phone).length >= 7 && ((q.length >= 2 && norm(c.name).includes(q)) || (!q && d.length >= 3 && normPhone(c.phone).includes(d))))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'es')).slice(0, 6);
+    const none = (q.length >= 2 || (!q && d.length >= 7)) && !list.length && !exact;
+    $('#custSuggest').hidden = !list.length && !none;
+    f.phone.setAttribute('aria-expanded', String(!$('#custSuggest').hidden));
+    $('#custSuggest').innerHTML = list.map(c => `<button type="button" role="option" data-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}</span><small>${esc(c.phone)}</small></button>`).join('')
+      + (none ? `<button type="button" data-newcust><span>+ Registrar «${esc(raw)}»</span><small class="hint">cliente nuevo</small></button>` : '');
+  },
+  newCustomer() {
+    const sf = $('#saleForm').elements;
+    const raw = sf.phone.value.trim();
+    const f = $('#newCustForm').elements;
+    $('#newCustForm').reset();
+    const hasLetters = /[a-záéíóúñü]/i.test(raw);
+    Phone.fill(f, hasLetters ? '' : Phone.compose(sf));
+    f.name.value = hasLetters ? raw : '';
+    $('#newCustModal').showModal();
+    (hasLetters ? f.phone : f.name).focus();
+  },
+  saveNewCustomer(e) {
+    e.preventDefault();
+    const f = $('#newCustForm').elements;
+    const name = f.name.value.trim().replace(/\s+/g, ' ');
+    const phone = Phone.compose(f);
+    if (!name) { f.name.focus(); return toast('Escribe el nombre', 'error'); }
+    if (normPhone(phone).length < 7) { f.phone.focus(); return toast('Escribe un teléfono válido', 'error'); }
+    const ex = findCustomer(phone);
+    if (ex) { $('#newCustModal').close(); Pos.pickCustomer(ex.id); return toast(`Ya existe: ${ex.name}`); }
+    const c = { id: customerIdFor(phone), name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
+    if (!commitState({
+      action: 'sell',
+      patch: () => { DB.customers = [...DB.customers.filter(x => x.id !== c.id), c]; },
+      audit: [audit('customers', c.id, 'create', `Cliente ${name} · ${phone}`)],
+      sync: [['save', 'customers', c.id]],
+      affected: ['pos']
+    })) return;
+    $('#newCustModal').close();
+    Pos.pickCustomer(c.id);
+    toast(`Cliente ${name} registrado`);
   },
   pickCustomer(id) {
     const c = DB.customers.find(x => x.id === id);
     if (!c) return;
     const f = $('#saleForm').elements;
     Phone.fill(f, c.phone);
-    f.pickCustomer.value = '';
+    if (f.pickCustomer) f.pickCustomer.value = '';
     Pos.matchPhone();
     Pos.suggest();
     Pos.update();
@@ -4493,6 +4551,7 @@ $('#cart').addEventListener('input', e => {
 }));
 [$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('click', e => {
   if (e.target.id === 'saveFee') return Pos.saveFee();
+  if (e.target.id === 'newCustomerBtn' || e.target.closest('[data-newcust]')) return Pos.newCustomer();
   if (e.target.id === 'sendAccount') {
     const f = $('#saleForm').elements;
     const c = findCustomer(Phone.compose(f));
@@ -5026,6 +5085,13 @@ const Customers = {
   }
 };
 $('#openCustomers').addEventListener('click', Customers.open);
+$('#newCustForm').addEventListener('submit', Pos.saveNewCustomer);
+$('#custExport').addEventListener('click', () => {
+  const rows = Customers.rows();
+  const tot = round2(rows.reduce((t, r) => t + r.total, 0)), orders = rows.reduce((t, r) => t + r.orders, 0);
+  exportBook('clientes', [['Periodo', Customers.periodText()], ['Búsqueda', $('#custQ').value || '—'], ['Clientes', rows.length], ['Clientes con compras', rows.filter(r => r.orders).length], ['Pedidos', orders], ['Total', tot], ['Ticket promedio', orders ? round2(tot / orders) : 0], ['Saldo pendiente', round2(rows.reduce((t, r) => t + r.balance, 0))]],
+    rows.map(r => ({ Cliente: r.c.name || '', Teléfono: r.c.phone || '', Dirección: r.c.address || '', Pedidos: r.orders, Total: r.total, 'Ticket promedio': r.orders ? round2(r.total / r.orders) : 0, Saldo: r.balance, 'Última compra': r.last ? fmtDate(r.last) : '' })));
+});
 ['#custQ', '#custPeriod', '#custFrom', '#custTo'].forEach(id => $(id).addEventListener('input', Customers.render));
 $('#custPeriod').addEventListener('change', Customers.render);
 $('#custModal').addEventListener('click', e => {
