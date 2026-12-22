@@ -81,6 +81,10 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .checkout-who>div{min-width:0}
 .checkout-who .btn{flex:none;white-space:nowrap;min-height:44px}
 @media (min-width:860px){.pos-customer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:8px}.pos-customer>.pos-step{grid-column:1/-1}}
+.bp-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:8px;align-items:end}
+#bpTable td,#bpTable th{white-space:nowrap}
+#bpTable td.name{white-space:normal;min-width:9rem}
+#bpTable tfoot td{font-weight:700;border-top:1.5px solid var(--line)}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -770,6 +774,17 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <div class="chart-tools"><select id="topGroup" aria-label="Agrupar top"><option value="product">Por producto</option><option value="category">Por categoría</option></select><select id="topMetric" aria-label="Ordenar top productos"><option value="margin">Por margen</option><option value="units">Por unidades</option></select></div>
         <div id="chartTop"></div>
       </details>
+      <details class="card history" open id="byProductCard">
+        <summary>Ventas por producto</summary>
+        <div class="card-body">
+          <div class="dash-filters bp-filters">
+            <label class="field">Desde<input type="date" id="bpFrom"></label>
+            <label class="field">Hasta<input type="date" id="bpTo"></label>
+            <button type="button" class="btn" id="bpExport">Exportar</button>
+          </div>
+          <div class="table-wrap"><table class="table compact" id="bpTable"></table></div>
+        </div>
+      </details>
       <details class="card history" open>
         <summary>Cobros por método de pago</summary>
         <div id="chartMethods"></div>
@@ -906,7 +921,8 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <label class="field">Precio de lista<input type="number" name="listPrice" min="0" step="0.01" inputmode="decimal" required></label>
     </div>
     <label class="field">Nombre<input name="name" required></label>
-    <label class="field">Categoría<input name="category" list="categoryList" maxlength="40" placeholder="General" autocomplete="off"></label>
+    <label class="field">Categoría<select name="category"></select></label>
+    <label class="field" hidden>Nueva categoría<input name="categoryNew" maxlength="40" autocomplete="off"></label>
     <datalist id="categoryList"></datalist>
     <div class="pair">
       <label class="field">Punto de reorden (uds)<input type="number" name="reorderPoint" min="0" step="1" inputmode="numeric" required></label>
@@ -1210,7 +1226,8 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <label class="field">Costo total<input type="number" name="packTotalCost" min="0" step="0.01" inputmode="decimal" required></label>
       <label class="field">Fecha<input type="date" name="date" required></label>
     </div>
-    <label class="field">Proveedor/nota<input name="supplierNote"></label>
+    <label class="field">Proveedor<select name="supplierNote"></select></label>
+    <label class="field" hidden>Nuevo proveedor<input name="supplierNoteNew" maxlength="60" autocomplete="off"></label>
     <dl class="summary" id="purchasePreview" aria-live="polite"></dl>
     <div class="pair">
       <button type="button" class="btn" data-close>Cancelar</button>
@@ -2598,7 +2615,37 @@ const Brand = {
 const stockLevel = p => p.stockUnits <= 0 ? ['bad', 'Quiebre'] : p.stockUnits <= (p.reorderPoint || 0) ? ['warn', 'Bajo'] : ['ok', 'OK'];
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
 const categoryOf = id => DB.products.find(p => p.id === id)?.category || 'General';
-const categories = (list = DB.products) => [...new Set(list.map(p => p.category || 'General'))].sort((a, b) => a.localeCompare(b, 'es'));
+// Valores únicos sin importar mayúsculas, tildes ni espacios; gana la forma más usada
+const uniqueNorm = values => {
+  const m = new Map();
+  values.map(v => String(v ?? '').trim().replace(/\s+/g, ' ')).filter(Boolean).forEach(v => {
+    const k = norm(v);
+    const e = m.get(k) ?? { forms: new Map() };
+    e.forms.set(v, (e.forms.get(v) ?? 0) + 1);
+    m.set(k, e);
+  });
+  return [...m.values()].map(e => [...e.forms.entries()].sort((a, b) => b[1] - a[1])[0][0]).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+};
+const categories = (list = DB.products) => uniqueNorm(list.map(p => p.category || 'General'));
+const suppliers = () => uniqueNorm([...DB.purchases.map(p => p.supplierNote), ...(DB.config.suppliers ?? [])]);
+const PickNew = {
+  fill(sel, values, current, { empty = '', label = 'Agregar nuevo' } = {}) {
+    const cur = values.find(v => norm(v) === norm(current)) ?? String(current ?? '').trim();
+    const list = cur && !values.includes(cur) ? [...values, cur] : values;
+    sel.innerHTML = (empty ? `<option value="">${esc(empty)}</option>` : '') + list.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + `<option value="__new">＋ ${esc(label)}…</option>`;
+    sel.value = cur || (empty ? '' : list[0] ?? '__new');
+    PickNew.toggle(sel);
+  },
+  toggle(sel) {
+    const inp = sel.form.elements[`${sel.name}New`];
+    inp.closest('label').hidden = sel.value !== '__new';
+    if (sel.value === '__new') { inp.value = ''; inp.focus(); }
+  },
+  value(sel, values) {
+    const raw = (sel.value === '__new' ? sel.form.elements[`${sel.name}New`].value : sel.value).trim().replace(/\s+/g, ' ');
+    return values.find(v => norm(v) === norm(raw)) ?? raw;
+  }
+};
 const fillCategorySelect = (el, all = 'Todas las categorías') => {
   const cur = el.value;
   const cats = categories();
@@ -2689,7 +2736,7 @@ const emptyState = (title, text, action = '') => `<div class="empty"><strong>${t
 const Catalog = {
   editing: null,
   photo: '',
-  sorted: () => [...DB.products].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+  sorted: () => [...DB.products].sort((a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), 'es', { numeric: true, sensitivity: 'base' }) || String(a.name).localeCompare(String(b.name), 'es')),
 
   render(flashId) {
     const sum = fn => DB.products.reduce((t, p) => t + fn(p), 0);
@@ -2708,7 +2755,7 @@ const Catalog = {
     const q = norm($('#productSearch').value.trim());
     const status = $('#productStatus').value;
     const cat = $('#productCategory').value;
-    return Catalog.sorted().filter(p => norm(`${p.name} ${p.sku} ${p.category}`).includes(q) && (!cat || p.category === cat) && (!status || (status === 'reorder' ? needsReorder(p) : p.active === (status === '1'))));
+    return Catalog.sorted().filter(p => norm(`${p.name} ${p.sku} ${p.category}`).includes(q) && (!cat || norm(p.category || 'General') === norm(cat)) && (!status || (status === 'reorder' ? needsReorder(p) : p.active === (status === '1'))));
   },
 
   renderProducts(flashId) {
@@ -2781,7 +2828,7 @@ const Catalog = {
     f.name.value = p?.name ?? '';
     f.listPrice.value = p?.listPrice ?? '';
     f.reorderPoint.value = p?.reorderPoint ?? 0;
-    f.category.value = p?.category ?? 'General';
+    PickNew.fill(f.category, categories(), p?.category ?? 'General', { label: 'Nueva categoría' });
     f.stockView.value = `${fmtNum(p?.stockUnits ?? 0)} uds`;
     f.image_ref.value = Catalog.photo.startsWith('data:') ? '' : Catalog.photo;
     $('#imageRefList').innerHTML = [...new Set(DB.products.map(x => x.photoUrl).filter(u => u && !u.startsWith('data:')))].map(u => `<option value="${esc(u)}">`).join('');
@@ -2792,7 +2839,7 @@ const Catalog = {
 
   previewPhoto() {
     const f = $('#productForm').elements;
-    $('#photoPreview').innerHTML = thumb({ name: f.name.value || '?', category: f.category.value, photoUrl: Catalog.photo });
+    $('#photoPreview').innerHTML = thumb({ name: f.name.value || '?', category: f.category.value === '__new' ? f.categoryNew.value : f.category.value, photoUrl: Catalog.photo });
   },
 
 
@@ -2830,7 +2877,7 @@ const Catalog = {
       name: f.name.value.trim(),
       listPrice: round2(Number(f.listPrice.value)),
       reorderPoint: Math.max(0, Math.floor(Number(f.reorderPoint.value) || 0)),
-      category: f.category.value.trim().replace(/\s+/g, ' ') || 'General',
+      category: PickNew.value(f.category, categories()) || 'General',
       photoUrl: Catalog.photo.startsWith('data:') || normalizeImageUrl(Catalog.photo) ? Catalog.photo : ''
     }, Catalog.editing ? 'Producto actualizado' : 'Producto creado');
   },
@@ -2846,6 +2893,7 @@ const Catalog = {
     form.reset();
     form.elements.productId.innerHTML = '<option value="">Seleccionar…</option>' + Catalog.sorted().map(p => `<option value="${esc(p.id)}">${esc(`${p.sku} · ${p.name}${p.active ? '' : ' (inactivo)'}`)}</option>`).join('');
     form.elements.date.value = today();
+    PickNew.fill(form.elements.supplierNote, suppliers(), '', { empty: '— Sin proveedor —', label: 'Nuevo proveedor' });
     Catalog.previewPurchase();
     $('#purchaseModal').showModal();
   },
@@ -2994,7 +3042,7 @@ const Catalog = {
       packQty: Number(f.packQty.value),
       unitsPerPack: Number(f.unitsPerPack.value),
       packTotalCost,
-      supplierNote: f.supplierNote.value.trim(),
+      supplierNote: PickNew.value(f.supplierNote, suppliers()),
       date: f.date.value
     };
     const product = { ...old, stockUnits, avgCostUnit: newAvgCost };
@@ -3261,8 +3309,8 @@ const Pos = {
     const cats = categories(active);
     if (!cats.includes(Pos.category)) Pos.category = '';
     $('#posCats').hidden = cats.length < 2;
-    $('#posCats').innerHTML = ['', ...cats].map(c => `<button type="button" data-cat="${esc(c)}" aria-pressed="${c === Pos.category}">${c ? esc(c) : 'Todas'} <span class="badge">${fmtNum(c ? active.filter(p => p.category === c).length : active.length)}</span></button>`).join('');
-    const list = active.filter(p => norm(`${p.name} ${p.sku} ${p.category}`).includes(q) && (!Pos.category || p.category === Pos.category));
+    $('#posCats').innerHTML = ['', ...cats].map(c => `<button type="button" data-cat="${esc(c)}" aria-pressed="${c === Pos.category}">${c ? esc(c) : 'Todas'} <span class="badge">${fmtNum(c ? active.filter(p => norm(p.category || 'General') === norm(c)).length : active.length)}</span></button>`).join('');
+    const list = active.filter(p => norm(`${p.name} ${p.sku} ${p.category}`).includes(q) && (!Pos.category || norm(p.category || 'General') === norm(Pos.category)));
     $('#posProducts').innerHTML = !active.length
       ? emptyState('No hay productos activos', 'Créalos en Catálogo/Compras.')
       : !list.length ? emptyState('Sin resultados', 'Ningún producto coincide con la búsqueda.')
@@ -4592,6 +4640,37 @@ const niceMax = m => {
 const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
+const ByProduct = {
+  rows() {
+    const from = $('#bpFrom').value, to = $('#bpTo').value;
+    const ok = new Map(DB.sales.filter(s => s.status !== 'voided' && (!from || s.date >= from) && (!to || s.date <= to)).map(s => [s.id, s]));
+    const m = new Map();
+    DB.sale_items.filter(i => ok.has(i.saleId)).forEach(i => {
+      const p = Pos.product(i.productId);
+      const e = m.get(i.productId) ?? { sku: p?.sku ?? '', name: p?.name ?? i.name ?? '—', category: p?.category ?? 'General', units: 0, amount: 0, sales: new Set() };
+      e.units += Number(i.qty) || 0;
+      e.amount = round2(e.amount + (Number(i.lineTotal) || 0));
+      e.sales.add(i.saleId);
+      m.set(i.productId, e);
+    });
+    const total = round2([...m.values()].reduce((t, e) => t + e.amount, 0));
+    return { total, rows: [...m.values()].map(e => ({ ...e, orders: e.sales.size, avg: e.units ? round2(e.amount / e.units) : 0, share: total ? e.amount / total : 0 })).sort((a, b) => b.amount - a.amount || a.sku.localeCompare(b.sku, 'es', { numeric: true })) };
+  },
+  render() {
+    if (!$('#bpFrom').value) $('#bpFrom').value = $('#dashFrom').value || addDays(today(), -29);
+    if (!$('#bpTo').value) $('#bpTo').value = $('#dashTo').value || today();
+    const { rows, total } = ByProduct.rows();
+    const units = rows.reduce((t, r) => t + r.units, 0);
+    $('#bpTable').innerHTML = rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Unidades</th><th class="num">Pedidos</th><th class="num">Monto</th><th class="num">Precio prom.</th><th class="num">Participación</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td>${esc(r.sku)}</td><td class="name">${esc(r.name)}</td><td class="num">${fmtNum(r.units)}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.amount)}</td><td class="num">${fmtMoney(r.avg)}</td><td class="num">${(r.share * 100).toFixed(1)}%</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(units)}</td><td class="num">${fmtNum(new Set(rows.flatMap(r => [...r.sales])).size)}</td><td class="num">${fmtMoney(total)}</td><td class="num">${fmtMoney(units ? total / units : 0)}</td><td class="num">100%</td></tr></tfoot>`
+      : `<tbody><tr><td>${emptyState('Sin ventas', 'No hay ventas en ese rango.')}</td></tr></tbody>`;
+  },
+  export() {
+    const { rows } = ByProduct.rows();
+    exportExcel(rows.map(r => ({ SKU: r.sku, Producto: r.name, Categoría: r.category, Unidades: r.units, Pedidos: r.orders, Monto: r.amount, 'Precio promedio': r.avg, 'Participación %': round2(r.share * 100) })), `ventas-por-producto-${$('#bpFrom').value}-a-${$('#bpTo').value}`, { title: 'Ventas por producto', subtitle: `${fmtDate($('#bpFrom').value)} – ${fmtDate($('#bpTo').value)}` });
+  }
+};
 const Dashboard = {
   days: [],
   sort: { key: 'net', dir: 'desc' },
@@ -4628,6 +4707,7 @@ const Dashboard = {
   },
 
   render() {
+    ByProduct.render();
     if (DB.sales.some(x => x.commissionSettled !== true && x.commissionSettled !== false || !Number.isFinite(x.netBase) || (x.commissionSettled === false && live(x) && !(Number(x.commissionAmount) > 0) && calcCommission(x, ruleSource(x, DB.config)).commissionAmount > 0))) {
       const fixedRef = { n: 0 };
       commitState({ action: 'system', patch: () => { fixedRef.n = repairCommissions(DB); }, affected: ['commissions', 'sales'] });
@@ -4827,6 +4907,9 @@ const Dashboard = {
 };
 
 $('#dashFrom').value = addDays(today(), -29);
+['#bpFrom', '#bpTo'].forEach(id => $(id).addEventListener('change', ByProduct.render));
+$('#bpExport').addEventListener('click', ByProduct.export);
+['#productForm', '#purchaseForm'].forEach(id => $(id)?.addEventListener('change', e => { if (e.target.tagName === 'SELECT' && e.target.form.elements[`${e.target.name}New`]) PickNew.toggle(e.target); }));
 $('#dashTo').value = today();
 ['#dashFrom', '#dashTo', '#dashStatus', '#dashMode'].forEach(k => $(k).addEventListener('change', Dashboard.render));
 ['#topMetric', '#topGroup'].forEach(k => $(k).addEventListener('change', () => Dashboard.renderTop(Dashboard.data())));
@@ -4904,7 +4987,7 @@ const dashByCategory = () => {
   });
   return rows.map(({ _sales, ...r }) => ({ Categoría: r.Categoría, Facturas: _sales.size, ...r }));
 };
-const productsByCategory = () => groupBy(Catalog.filtered(), p => p.category || 'General', (o, p) => {
+const productsByCategory = () => groupBy(Catalog.filtered(), p => categories().find(c => norm(c) === norm(p.category || 'General')) ?? 'General', (o, p) => {
   add(o, 'SKUs', 1);
   add(o, 'Activos', p.active ? 1 : 0);
   add(o, 'Stock (uds)', p.stockUnits);
