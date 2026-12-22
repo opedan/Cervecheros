@@ -122,6 +122,46 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .new-cust-btn{min-height:44px;justify-self:start}
 #customerBlock[data-mode=known] .new-cust-btn{display:none}
 .cust-suggest button small.hint{color:var(--muted,#666)}
+.sales-view{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;padding:0;border:0;background:var(--bg);color:var(--ink)}
+.sales-view[open]{display:flex;flex-direction:column}
+.sv-head{flex:none;padding:10px 14px 0;background:var(--surface,#fff);border-bottom:1px solid var(--line);box-shadow:0 2px 8px rgb(0 0 0 / .04);padding-top:calc(10px + env(safe-area-inset-top))}
+.sv-title{display:flex;align-items:center;gap:8px}
+.sv-title h2{flex:1;margin:0;font-size:1.125rem}
+.sv-title .btn{min-height:40px}
+.sv-kpis{display:flex;gap:8px;overflow-x:auto;padding:10px 0;scrollbar-width:thin}
+.sv-kpis div{flex:1 0 8.5rem;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.sv-kpis small{display:block;color:var(--muted);font-size:.75rem}
+.sv-kpis strong{font-size:1.05rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sv-filters{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));gap:8px;align-items:end}
+.sv-filters label{display:grid;gap:2px;font-size:.75rem;color:var(--muted)}
+.sv-filters :is(input,select){min-height:40px;width:100%;min-width:0}
+.sv-chips{padding:8px 0;border:0}
+.sv-chips .badge{margin-left:4px}
+.sv-body{flex:1;min-height:0;overflow:hidden;display:flex}
+.sv-table-wrap{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sv-table{width:100%;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums;background:var(--surface,#fff)}
+.sv-table th{position:sticky;top:0;z-index:2;background:var(--bg);font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.sv-table th[data-sort]{cursor:pointer}
+.sv-table th[aria-sort=ascending]::after{content:' ↑'}.sv-table th[aria-sort=descending]::after{content:' ↓'}
+.sv-table td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.sv-table td small{display:block;color:var(--muted);font-size:.75rem}
+.sv-table .num{text-align:right;white-space:nowrap}
+.sv-table tr.is-void td{opacity:.55}
+.sv-table tr:hover td{background:color-mix(in srgb,var(--accent) 6%,#fff)}
+.sv-table .acts{position:sticky;right:0;z-index:1;background:var(--surface,#fff);box-shadow:-6px 0 8px -6px rgb(0 0 0 / .15);white-space:nowrap}
+.sv-table th.acts{z-index:3;background:var(--bg)}
+.sv-table .acts .btn{min-height:36px;padding:4px 8px;font-size:.8125rem}
+.sv-foot{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px calc(8px + env(safe-area-inset-bottom));background:var(--surface,#fff);border-top:1px solid var(--line);font-size:.875rem}
+.sv-foot #svCount{flex:1}
+.sv-foot label{display:flex;align-items:center;gap:6px}
+.sv-foot select{min-height:36px}
+@media (max-width:859px){.sv-filters{grid-template-columns:1fr 1fr}.sv-filters input[type=search]{grid-column:1/-1}.sv-table .acts .btn:not(.k){display:none}}
+/* Detalle de factura como drawer lateral */
+#saleModal{margin:0 0 0 auto;width:min(560px,100vw);height:100dvh;max-height:100dvh;border-radius:0;display:none;flex-direction:column}
+#saleModal[open]{display:flex}
+#saleModal .modal-body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+#saleModal::backdrop{background:rgb(8 24 20 / .35)}
+.sale-note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .fee-row .btn{min-height:44px;white-space:nowrap}
 .customer-card .badge{margin-left:6px;vertical-align:middle}
@@ -1225,6 +1265,26 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </form>
 </dialog>
 
+<dialog class="sales-view" id="salesView" aria-labelledby="svTitle">
+  <header class="sv-head">
+    <div class="sv-title"><h2 id="svTitle">Ventas</h2><button type="button" class="btn primary" id="svExport">Exportar Excel</button><button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="sv-kpis" id="svKpis"></div>
+    <div class="sv-filters">
+      <input type="search" id="svQ" placeholder="Folio, cliente, teléfono o SKU" aria-label="Buscar">
+      <label>Desde<input type="date" id="svFrom"></label>
+      <label>Hasta<input type="date" id="svTo"></label>
+      <select id="svMethod" aria-label="Método de pago"></select>
+    </div>
+    <div class="cats sv-chips" id="svChips" role="toolbar" aria-label="Estado"></div>
+  </header>
+  <div class="sv-body"><div class="sv-table-wrap"><table class="sv-table" id="svTable"></table></div></div>
+  <footer class="sv-foot">
+    <span id="svCount"></span>
+    <label>Por página<select id="svSize"><option>25</option><option selected>50</option><option>100</option></select></label>
+    <button type="button" class="btn sm" id="svPrev" aria-label="Página anterior">‹</button><span id="svPage"></span><button type="button" class="btn sm" id="svNext" aria-label="Página siguiente">›</button>
+  </footer>
+</dialog>
+
 <dialog class="modal sheet" id="resModal" aria-labelledby="resTitle">
   <div class="modal-head">
     <h2 id="resTitle">Reservas</h2>
@@ -2289,7 +2349,7 @@ const Dupes = {
 const MODULES = {
   catalog: o => Catalog.render(o.flash),
   pos: () => Pos.render(),
-  sales: () => Sales.render(),
+  sales: () => { Sales.render(); if ($('#salesView')?.open) SalesView.render(); },
   commissions: () => Commissions.render(),
   dashboard: () => { if (!$('#view-dashboard').hidden) Dashboard.render(); },
   mine: () => { if (!$('#view-mine').hidden) Mine.render(); },
@@ -4386,11 +4446,12 @@ const Sales = {
         ${s.cashReceived > 0 ? `<div><dt>Efectivo recibido · vuelto</dt><dd>${fmtMoney(s.cashReceived)} · ${fmtMoney(s.changeDue)}</dd></div>` : ''}
         <div><dt>Saldo</dt><dd class="${s.balanceDue > 0 ? 'neg' : ''}">${fmtMoney(s.balanceDue)}</dd></div>
       </dl>
+      <form class="sale-note no-print" id="saleNoteForm"><label class="field">Nota / motivo de cambio<input name="note" maxlength="200" autocomplete="off" placeholder="Ej. cliente pagó el resto por transferencia"></label><button class="btn">Agregar nota</button></form>
       <div class="btn-row no-print">
         <a class="btn" href="${esc(Sales.whatsapp(s))}" target="_blank" rel="noopener">WhatsApp</a>
         <button type="button" class="btn" id="printSale">PDF / Imprimir</button>
         <button type="button" class="btn" id="printTicket">Ticket</button>
-        ${s.status !== 'voided' ? '<button type="button" class="btn" id="saleAccount">Enviar cuenta</button>' : ''}
+        ${live(s) ? '<button type="button" class="btn" id="saleAccount">Enviar cuenta</button>' : ''}
         <button type="button" class="btn" id="saveReceipt">Compartir / guardar</button>
         ${!can('void_sale') ? '' : open ? '<button type="button" class="btn danger" id="voidSale">Anular factura</button>' : '<button type="button" class="btn" id="redoSale">Rehacer en POS</button>'}
       </div>
@@ -4409,6 +4470,15 @@ const Sales = {
         ${payments.length ? `<dl class="card-body">${payments.map(p => `<div class="line-head"><dt style="flex:1">${esc(p.method)}${open && can('void_sale') ? `<input type="date" class="pay-date no-print" data-pay-date="${esc(p.id)}" value="${esc(ymd(p.paidAt))}" aria-label="Fecha del pago">` : ''}<small>${fmtDate(p.paidAt)}${p.reference ? ` · ${esc(p.reference)}` : ''}</small></dt><dd><strong>${fmtMoney(p.amount)}</strong></dd></div>`).join('')}</dl>` : emptyState('Sin pagos', 'Los abonos aparecerán aquí.')}
       </details>
       ${can('manage') && logs.length ? `<details class="card history no-print"><summary>Historial <span class="badge">${logs.length}</span></summary><div class="card-body audit">${logs.map(Config.auditRow).join('')}</div></details>` : ''}`;
+  },
+
+  addNote(e) {
+    e.preventDefault();
+    const note = e.target.elements.note.value.trim();
+    if (!note) return toast('Escribe la nota', 'error');
+    if (!commitState({ action: 'sell', patch: () => {}, audit: [audit('sales', Sales.id, 'note', note)], sync: [], affected: ['sales'] })) return;
+    Sales.renderDetail();
+    toast('Nota agregada');
   },
 
   async voidSale() {
@@ -4601,7 +4671,7 @@ new IntersectionObserver(([entry]) => {
   Pos.toggleBar();
 }, { rootMargin: '0px 0px -50%' }).observe($('#orderCard'));
 $('#salesTable').addEventListener('click', e => { if (e.target.dataset.sale) Sales.open(e.target.dataset.sale); });
-$('#saleDetail').addEventListener('submit', Sales.pay);
+$('#saleDetail').addEventListener('submit', e => { if (e.target.id !== 'saleNoteForm') Sales.pay(e); });
 $('#saleDetail').addEventListener('click', e => {
   if (e.target.id === 'voidSale') Sales.voidSale();
   if (e.target.id === 'markDelivered') Sales.patch({ deliveredAt: today() }, 'Entrega registrada');
@@ -4614,6 +4684,7 @@ $('#saleDetail').addEventListener('click', e => {
   }
   if (e.target.id === 'saveReceipt') Receipt.save(Sales.id);
 });
+$('#saleDetail').addEventListener('submit', e => { if (e.target.id === 'saleNoteForm') Sales.addNote(e); });
 $('#saleDetail').addEventListener('change', e => {
   if (e.target.id === 'saleDateEdit') return Sales.setDate(e.target.value);
   if (e.target.dataset.payDate) return Sales.setPayDate(e.target.dataset.payDate, e.target.value);
@@ -5030,7 +5101,7 @@ const Customers = {
   },
   salesOf(c, [from, to]) {
     const k = normPhone(c.phone).length >= 7 ? phoneKey(c.phone) : '';
-    return DB.sales.filter(s => s.status !== 'voided' && (s.customerId === c.id || (k && phoneKey(s.phone) === k)) && (!from || s.date >= from) && (!to || s.date <= to))
+    return DB.sales.filter(s => live(s) && (s.customerId === c.id || (k && phoneKey(s.phone) === k)) && (!from || s.date >= from) && (!to || s.date <= to))
       .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(Sales.number(b)).localeCompare(String(Sales.number(a)), 'es', { numeric: true }));
   },
   rows() {
@@ -5115,7 +5186,7 @@ const FullSales = {
   compute(v) {
     const q = norm(v.q);
     const list = DB.sales.filter(s => (!v.from || s.date >= v.from) && (!v.to || s.date <= v.to)
-      && (v.status === 'all' ? true : v.status ? s.status === v.status : s.status !== 'voided')
+      && (v.status === 'all' ? true : v.status ? s.status === v.status : live(s))
       && (!q || norm(`${Sales.number(s)} ${s.customerName} ${s.phone}`).includes(q)));
     const rows = list.map(s => {
       const items = DB.sale_items.filter(i => i.saleId === s.id);
@@ -5163,13 +5234,110 @@ const ProductDetail = {
     };
   }
 };
-$('#openFullSales').addEventListener('click', () => Report.open(FullSales));
+const SV_STATES = {
+  all: ['Todas', s => live(s)],
+  undelivered: ['No entregadas', s => live(s) && !s.deliveredAt],
+  unpaid: ['Pendiente cobro', s => live(s) && !(Number(s.paidTotal) > 0) && Number(s.balanceDue) > 0],
+  partial: ['Pago parcial', s => live(s) && Number(s.paidTotal) > 0 && Number(s.balanceDue) > 0],
+  void: ['Anuladas', s => !live(s)]
+};
+const SalesView = {
+  state: 'all', page: 1, sort: { key: 'date', dir: -1 },
+  open() {
+    $('#svFrom').value ||= $('#dashFrom').value || addDays(today(), -29);
+    $('#svTo').value ||= $('#dashTo').value || today();
+    const methods = uniqueNorm([...DB.config.paymentMethods, ...DB.payments.map(p => p.method)]);
+    $('#svMethod').innerHTML = '<option value="">Todos los métodos</option>' + methods.map(m => `<option>${esc(m)}</option>`).join('');
+    SalesView.page = 1;
+    SalesView.render();
+    $('#salesView').showModal();
+    $('#svQ').focus();
+  },
+  info(s) {
+    const items = DB.sale_items.filter(i => i.saleId === s.id);
+    const pays = DB.payments.filter(p => p.saleId === s.id);
+    return { items, units: items.reduce((t, i) => t + (Number(i.qty) || 0), 0), methods: [...new Set(pays.map(p => p.method))], skus: items.map(i => Pos.product(i.productId)?.sku ?? '').join(' ') };
+  },
+  base() {
+    const q = norm($('#svQ').value), d = normPhone($('#svQ').value), from = $('#svFrom').value, to = $('#svTo').value, m = $('#svMethod').value;
+    return DB.sales.filter(s => (!from || s.date >= from) && (!to || s.date <= to)).map(s => ({ s, ...SalesView.info(s) }))
+      .filter(r => (!m || r.methods.some(x => norm(x) === norm(m))) && (!q || norm(`${Sales.number(r.s)} ${r.s.customerName} ${r.skus} ${r.items.map(i => i.name).join(' ')}`).includes(q) || (d.length >= 3 && normPhone(r.s.phone).includes(d))));
+  },
+  render() {
+    const base = SalesView.base();
+    const pred = SV_STATES[SalesView.state][1];
+    const rows = base.filter(r => pred(r.s));
+    const valid = base.filter(r => live(r.s));
+    const sum = f => round2(valid.reduce((t, r) => t + (Number(f(r.s)) || 0), 0));
+    $('#svKpis').innerHTML = [['Ventas', fmtNum(valid.length)], ['Total', fmtMoney(sum(s => s.total))], ['Cobrado', fmtMoney(sum(s => s.paidTotal))], ['Pendiente', fmtMoney(sum(s => s.balanceDue))], ['Descuentos', fmtMoney(sum(s => (Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)))], ...(can('view_commission') ? [['Comisiones', fmtMoney(sum(s => s.commissionAmount))]] : [])]
+      .map(([k, v]) => `<div><small>${k}</small><strong>${v}</strong></div>`).join('');
+    $('#svChips').innerHTML = Object.entries(SV_STATES).map(([k, [label, f]]) => `<button type="button" data-sv-state="${k}" aria-pressed="${k === SalesView.state}">${label}<span class="badge">${fmtNum(base.filter(r => f(r.s)).length)}</span></button>`).join('');
+    const { key, dir } = SalesView.sort;
+    const val = r => ({ date: `${r.s.date} ${Sales.number(r.s)}`, customer: norm(r.s.customerName), units: r.units, total: Number(r.s.total) || 0, balance: Number(r.s.balanceDue) || 0 })[key];
+    rows.sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'es', { numeric: true })) * dir; });
+    const size = Number($('#svSize').value) || 50, pages = Math.max(1, Math.ceil(rows.length / size));
+    SalesView.page = Math.min(Math.max(1, SalesView.page), pages);
+    const page = rows.slice((SalesView.page - 1) * size, SalesView.page * size);
+    const th = (k, label, cls = '') => `<th${k ? ` data-sort="${k}"${k === key ? ` aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}` : ''} class="${cls}">${label}</th>`;
+    $('#svTable').innerHTML = page.length ? `<thead><tr>${th('date', 'Folio / Fecha')}${th('customer', 'Cliente / Destino')}${th('units', 'Uds', 'num')}${th('total', 'Total', 'num')}${th('balance', 'Pago', 'num')}${th('', 'Estado')}${th('', 'Acciones', 'acts')}</tr></thead>
+      <tbody>${page.map(({ s, units, methods }) => {
+        const open = live(s);
+        return `<tr class="${open ? '' : 'is-void'}" data-sv-id="${esc(s.id)}">
+          <td><b>${esc(Sales.number(s))}</b><small>${fmtDate(s.date)}</small></td>
+          <td>${esc(s.customerName || '—')}<small>${esc(s.deliveryNameAtSale || '')}${s.address ? ` · ${esc(s.address)}` : ''}</small></td>
+          <td class="num">${fmtNum(units)}</td>
+          <td class="num">${fmtMoney(s.total)}</td>
+          <td class="num">${fmtMoney(s.paidTotal)}<small>${Number(s.balanceDue) > 0 ? `debe ${fmtMoney(s.balanceDue)}` : esc(methods.join(', ') || '—')}</small></td>
+          <td>${Sales.badge(s)}${open && s.deliveredAt ? '<small>Entregada</small>' : open ? '<small>No entregada</small>' : ''}</td>
+          <td class="acts"><button type="button" class="btn sm k" data-sv="view">Ver</button><button type="button" class="btn sm" data-sv="ticket">Ticket</button>${open ? `<button type="button" class="btn sm" data-sv="account">Cuenta</button>${s.deliveredAt ? '' : '<button type="button" class="btn sm" data-sv="deliver">Entregar</button>'}${can('void_sale') ? '<button type="button" class="btn sm danger" data-sv="void">Anular</button>' : ''}` : ''}</td>
+        </tr>`;
+      }).join('')}</tbody>`
+      : `<tbody><tr><td>${emptyState(DB.sales.length ? 'Sin resultados' : 'Aún no hay ventas', DB.sales.length ? 'Ninguna factura coincide con los filtros.' : 'Las facturas aparecerán aquí al cobrar en el POS.')}</td></tr></tbody>`;
+    $('#svCount').textContent = `${fmtNum(rows.length)} facturas`;
+    $('#svPage').textContent = `${SalesView.page} / ${pages}`;
+    $('#svPrev').disabled = SalesView.page <= 1;
+    $('#svNext').disabled = SalesView.page >= pages;
+    SalesView.rows = rows;
+    $('.sv-table-wrap').scrollLeft = 0;
+  },
+  act(kind, id) {
+    const s = DB.sales.find(x => x.id === id);
+    if (!s) return;
+    Sales.id = id;
+    if (kind === 'view') return Sales.open(id);
+    if (kind === 'ticket') return Receipt.share(id, true);
+    if (kind === 'account') return Account.open({ amount: s.balanceDue > 0 ? s.balanceDue : s.total, ref: `Factura ${Sales.number(s)}`, customer: s.customerName, phone: s.phone, saleId: s.id });
+    if (kind === 'deliver') return Sales.patch({ deliveredAt: today() }, `Entrega registrada · ${Sales.number(s)}`);
+    if (kind === 'void') return Sales.voidSale();
+  },
+  export() {
+    const rows = SalesView.rows ?? [];
+    const v = rows.filter(r => live(r.s));
+    const sum = f => round2(v.reduce((t, r) => t + (Number(f(r.s)) || 0), 0));
+    exportBook('ventas', [['Desde', fmtDate($('#svFrom').value)], ['Hasta', fmtDate($('#svTo').value)], ['Estado', SV_STATES[SalesView.state][0]], ['Método', $('#svMethod').value || 'Todos'], ['Búsqueda', $('#svQ').value || '—'], ['Facturas', rows.length], ['Total', sum(s => s.total)], ['Cobrado', sum(s => s.paidTotal)], ['Pendiente', sum(s => s.balanceDue)], ['Descuentos', sum(s => (Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0))], ['Envíos', sum(s => s.deliveryFee)], ['Comisiones', sum(s => s.commissionAmount)]],
+      rows.map(({ s, units, methods }) => ({ Folio: Sales.number(s), Fecha: fmtDate(s.date), Cliente: s.customerName || '', Teléfono: s.phone || '', Dirección: s.address || '', Envío: s.deliveryNameAtSale || '', Unidades: units, Subtotal: Number(s.subtotal) || 0, Descuentos: round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)), 'Costo envío': Number(s.deliveryFee) || 0, Total: Number(s.total) || 0, Pagado: Number(s.paidTotal) || 0, Saldo: Number(s.balanceDue) || 0, Métodos: methods.join(', '), Estado: STATUS[s.status] ?? s.status, Entregada: s.deliveredAt ? fmtDate(s.deliveredAt) : '', Comisión: Number(s.commissionAmount) || 0, Vendedor: s.operatorName || '', 'Motivo anulación': s.voidReason || '' })));
+  }
+};
+$('#openFullSales').addEventListener('click', SalesView.open);
+['#svQ', '#svFrom', '#svTo', '#svMethod', '#svSize'].forEach(id => $(id).addEventListener('input', () => { SalesView.page = 1; SalesView.render(); }));
+$('#svChips').addEventListener('click', e => { const b = e.target.closest('[data-sv-state]'); if (b) { SalesView.state = b.dataset.svState; SalesView.page = 1; SalesView.render(); } });
+$('#svPrev').addEventListener('click', () => { SalesView.page--; SalesView.render(); $('.sv-table-wrap').scrollTop = 0; });
+$('#svNext').addEventListener('click', () => { SalesView.page++; SalesView.render(); $('.sv-table-wrap').scrollTop = 0; });
+$('#svExport').addEventListener('click', SalesView.export);
+$('#svTable').addEventListener('click', e => {
+  const th = e.target.closest('th[data-sort]');
+  if (th) { const k = th.dataset.sort; SalesView.sort = { key: k, dir: SalesView.sort.key === k ? -SalesView.sort.dir : (['customer'].includes(k) ? 1 : -1) }; return SalesView.render(); }
+  const b = e.target.closest('[data-sv]');
+  const id = e.target.closest('[data-sv-id]')?.dataset.svId;
+  if (b && id) return SalesView.act(b.dataset.sv, id);
+  if (id && !e.target.closest('button,a')) SalesView.act('view', id);
+});
 $('#openProductDetail').addEventListener('click', () => { if (guard('view_costs')) Report.open(ProductDetail); });
 
 const ByProduct = {
   rows() {
     const from = $('#bpFrom').value, to = $('#bpTo').value;
-    const ok = new Map(DB.sales.filter(s => s.status !== 'voided' && (!from || s.date >= from) && (!to || s.date <= to)).map(s => [s.id, s]));
+    const ok = new Map(DB.sales.filter(s => live(s) && (!from || s.date >= from) && (!to || s.date <= to)).map(s => [s.id, s]));
     const m = new Map();
     DB.sale_items.filter(i => ok.has(i.saleId)).forEach(i => {
       const p = Pos.product(i.productId);
