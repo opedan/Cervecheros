@@ -408,6 +408,7 @@ tr.group-row th{padding:12px 12px 6px;text-align:left;font-size:.8125rem;text-tr
 .receipt table{width:100%;border-collapse:collapse}
 .receipt :is(th,td){padding:5px 6px;border-bottom:1px solid #ddd;text-align:left}
 .receipt .r{text-align:right}
+.receipt,#receiptPrint,#docPreviewBody{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .receipt .c{text-align:center}
 .receipt table.items{table-layout:fixed;font-variant-numeric:tabular-nums}
 .receipt .items .c-qty{width:13%}
@@ -4187,6 +4188,7 @@ const Reservas = {
         <small>${items.map(i => `${fmtNum(i.qty)} × ${esc(Pos.product(i.productId)?.name ?? i.name)}`).join(' · ')}</small>
         <small>Estimado <b>${fmtMoney(est)}</b> · Adelanto <b>${fmtMoney(r.deposit)}</b> · Saldo est. <b>${fmtMoney(Math.max(0, est - r.deposit))}</b></small>
         ${r.status === 'open' ? `<div class="acts"><button type="button" class="btn primary" data-res-convert="${esc(r.id)}">Convertir a venta</button><button type="button" class="btn" data-res-edit="${esc(r.id)}">Editar</button><button type="button" class="btn" data-res-cancel="${esc(r.id)}">Cancelar</button></div>` : ''}
+        <div class="acts"><button type="button" class="btn" data-res-doc="${esc(r.id)}">PDF</button><button type="button" class="btn" data-res-ticket="${esc(r.id)}">Ticket</button><button type="button" class="btn" data-res-share="${esc(r.id)}">Compartir</button><button type="button" class="btn" data-res-wa="${esc(r.id)}">WhatsApp</button></div>
       </article>`;
     }).join('') : emptyState('Sin reservas', 'Crea una con «Nueva reserva».');
   },
@@ -4266,6 +4268,21 @@ const Reservas = {
       affected: ['reservations']
     });
   },
+  ctx(id, ticket) {
+    const d = buildReservationReceipt(id);
+    return { title: `Reserva ${d.folio}`, share: () => Reservas.share(id, ticket, true), wa: () => openWa(d.waUrl) };
+  },
+  print(id, ticket = false) { printDoc(buildReservationReceipt(id).html, ticket, Reservas.ctx(id, ticket)); },
+  async share(id, ticket = false, inPreview = false) {
+    const d = buildReservationReceipt(id);
+    return shareDoc({
+      doc: await Logo.forDoc(ticket ? asTicket(d.doc) : d.doc),
+      name: `${fileSlug(DB.config.businessName)}-reserva-${d.folio}${ticket ? '-ticket' : ''}.html`,
+      title: `Reserva ${d.folio}`,
+      text: d.text.split('\n').slice(0, 4).join('\n'),
+      preview: inPreview ? null : () => Preview.open({ ...Reservas.ctx(id, ticket), html: ticket ? asTicket(d.html) : d.html })
+    });
+  },
   convert(id) {
     const r = DB.reservations.find(x => x.id === id && x.status === 'open');
     if (!r) return;
@@ -4312,61 +4329,87 @@ $('#resList').addEventListener('click', e => {
   if (d.resConvert) Reservas.convert(d.resConvert);
   if (d.resEdit) Reservas.form(d.resEdit);
   if (d.resCancel) Reservas.cancel(d.resCancel);
+  if (d.resDoc) Reservas.print(d.resDoc);
+  if (d.resTicket) Reservas.print(d.resTicket, true);
+  if (d.resShare) Reservas.share(d.resShare);
+  if (d.resWa) openWa(buildReservationReceipt(d.resWa).waUrl);
 });
 
 /* ===== Facturas y pagos ===== */
-const buildSaleReceipt = saleId => {
-  const s = DB.sales.find(x => x.id === saleId);
-  const items = DB.sale_items.filter(i => i.saleId === saleId);
-  const folio = Sales.number(s);
-  const voided = s.status === 'void';
-  const delivery = s.deliveryNameAtSale || (s.deliveryFee > 0 ? 'A domicilio' : 'Retiro');
-  const fee = Number(s.deliveryFeeAtSale ?? s.deliveryFee) || 0;
-  const savings = round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0));
-  const address = s.address || (fee > 0 ? 'Por confirmar' : 'Retiro en tienda');
+// Renderizador único de comprobantes (FACTURA | RESERVA): mismo layout, CSS, logo e impresión
+const renderReceipt = d => {
+  const isRes = d.docType === 'RESERVA';
   const text = [
-    `*${DB.config.businessName}* · Pedido ${folio}${voided ? ' (ANULADO)' : ''}`,
-    `Fecha: ${fmtDate(s.date)}`,
-    `Cliente: ${s.customerName}`,
-    `Entrega: ${Addr.pretty(address)}`,
+    `*${DB.config.businessName}* · ${isRes ? 'Reserva' : 'Pedido'} ${d.folio}${d.flag ? ` (${d.flag})` : ''}`,
+    `Fecha: ${fmtDate(d.date)}`,
+    isRes && d.deliveryDate ? `Entrega programada: ${fmtDate(d.deliveryDate)}` : false,
+    `Cliente: ${d.customerName}`,
+    `Entrega: ${Addr.pretty(d.address)}`,
     '',
-    ...items.map(i => `• ${i.qty} × ${i.name}: ${fmtMoney(i.lineTotal)}`),
+    ...d.items.map(i => `• ${i.qty} × ${i.name}: ${fmtMoney(i.total)}`),
     '',
-    savings > 0 ? `Ahorro incluido: ${fmtMoney(savings)}` : false,
-    `Envío (${delivery}): ${fmtMoney(fee)}`,
-    `*Total: ${fmtMoney(s.total)}*`,
-    s.paidTotal > 0 ? `Pagado: ${fmtMoney(s.paidTotal)}` : false,
-    s.cashReceived > 0 ? `Efectivo recibido: ${fmtMoney(s.cashReceived)} · Vuelto: ${fmtMoney(s.changeDue)}` : false,
-    `Saldo: ${fmtMoney(s.balanceDue)}`
+    d.savings > 0 ? `Ahorro incluido: ${fmtMoney(d.savings)}` : false,
+    d.fee !== null ? `Envío (${d.deliveryName}): ${fmtMoney(d.fee)}` : false,
+    `*${isRes ? 'Total estimado' : 'Total'}: ${fmtMoney(d.total)}*`,
+    isRes ? `Anticipo: ${fmtMoney(d.paid)}` : d.paid > 0 ? `Pagado: ${fmtMoney(d.paid)}` : false,
+    d.cashReceived > 0 ? `Efectivo recibido: ${fmtMoney(d.cashReceived)} · Vuelto: ${fmtMoney(d.changeDue)}` : false,
+    `${isRes ? 'Saldo pendiente' : 'Saldo'}: ${fmtMoney(d.balance)}`
   ].filter(l => l !== false).join('\n');
-  const html = `<article class="receipt">
-    <header>${logoImg()}<div><h1>${esc(DB.config.businessName)}</h1><span>Comprobante de venta</span></div><span class="st ${voided ? 'bad' : s.balanceDue > 0 ? 'warn' : 'ok'}">${voided ? 'Anulada' : esc(STATUS[s.status])}</span></header>
+  const html = `<article class="receipt" data-doc="${d.docType}">
+    <header>${logoImg()}<div><h1>${esc(DB.config.businessName)}</h1><span>${isRes ? 'Comprobante de reserva' : 'Comprobante de venta'}</span></div><span class="st ${d.stClass}">${esc(d.stLabel)}</span></header>
     <div class="meta">
-      <div><small>Folio</small><strong class="nw">${folio}</strong></div>
-      <div><small>Fecha</small><strong class="nw">${fmtDate(s.date)}</strong></div>
-      <div><small>Cliente</small><strong>${esc(s.customerName)}</strong> <span class="nw">${esc(s.phone)}</span></div>
-      <div><small>Entrega</small>${esc(Addr.pretty(address))}</div>
+      <div><small>Folio</small><strong class="nw">${esc(d.folio)}</strong></div>
+      <div><small>${isRes ? 'Fecha de reserva' : 'Fecha'}</small><strong class="nw">${fmtDate(d.date)}</strong></div>
+      <div><small>Cliente</small><strong>${esc(d.customerName)}</strong> <span class="nw">${esc(d.phone)}</span></div>
+      <div><small>${isRes && d.deliveryDate ? `Entrega · ${fmtDate(d.deliveryDate)}` : 'Entrega'}</small>${esc(Addr.pretty(d.address))}</div>
     </div>
-    <div class="kpis"><div><small>Total</small><strong>${fmtMoney(s.total)}</strong></div><div><small>Pagado</small><strong>${fmtMoney(s.paidTotal)}</strong></div><div><small>Saldo</small><strong>${fmtMoney(s.balanceDue)}</strong></div></div>
+    <div class="kpis"><div><small>${isRes ? 'Total estimado' : 'Total'}</small><strong>${fmtMoney(d.total)}</strong></div><div><small>${isRes ? 'Anticipo' : 'Pagado'}</small><strong>${fmtMoney(d.paid)}</strong></div><div><small>${isRes ? 'Saldo pendiente' : 'Saldo'}</small><strong>${fmtMoney(d.balance)}</strong></div></div>
     <table class="items"><colgroup><col class="c-desc"><col class="c-qty"><col class="c-price"><col class="c-sub"></colgroup>
       <thead><tr><th>Descripción</th><th class="c">Cant.</th><th class="r">Precio</th><th class="r">Subtotal</th></tr></thead>
-      <tbody>${items.map(i => `<tr><td class="wrap">${esc(i.name)}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${fmtMoney(i.listPriceAtSale)}</td><td class="r">${fmtMoney(i.lineTotal)}</td></tr>`).join('')}</tbody></table>
+      <tbody>${d.items.map(i => `<tr><td class="wrap">${esc(i.name)}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${fmtMoney(i.price)}</td><td class="r">${fmtMoney(i.total)}</td></tr>`).join('')}</tbody></table>
     <table class="tot"><tbody>
-      <tr><td>Subtotal</td><td class="r">${fmtMoney(s.subtotal)}</td></tr>
-      ${savings > 0 ? `<tr><td>Descuentos</td><td class="r">−${fmtMoney(savings)}</td></tr>` : ''}
-      <tr><td>Envío · ${esc(delivery)}</td><td class="r">${fmtMoney(fee)}</td></tr>
-      <tr class="g"><td>Total</td><td class="r">${fmtMoney(s.total)}</td></tr>
-      <tr><td>Pagado</td><td class="r">${fmtMoney(s.paidTotal)}</td></tr>
-      ${s.cashReceived > 0 ? `<tr><td>Efectivo recibido</td><td class="r">${fmtMoney(s.cashReceived)}</td></tr><tr><td>Vuelto</td><td class="r">${fmtMoney(s.changeDue)}</td></tr>` : ''}
-      <tr><td>Saldo</td><td class="r">${fmtMoney(s.balanceDue)}</td></tr>
+      <tr><td>Subtotal</td><td class="r">${fmtMoney(d.subtotal)}</td></tr>
+      ${d.savings > 0 ? `<tr><td>Descuentos</td><td class="r">−${fmtMoney(d.savings)}</td></tr>` : ''}
+      ${d.fee !== null ? `<tr><td>Envío · ${esc(d.deliveryName)}</td><td class="r">${fmtMoney(d.fee)}</td></tr>` : ''}
+      <tr class="g"><td>${isRes ? 'Total estimado' : 'Total'}</td><td class="r">${fmtMoney(d.total)}</td></tr>
+      <tr><td>${isRes ? 'Anticipo' : 'Pagado'}</td><td class="r">${fmtMoney(d.paid)}</td></tr>
+      ${d.cashReceived > 0 ? `<tr><td>Efectivo recibido</td><td class="r">${fmtMoney(d.cashReceived)}</td></tr><tr><td>Vuelto</td><td class="r">${fmtMoney(d.changeDue)}</td></tr>` : ''}
+      <tr${isRes ? ' class="g"' : ''}><td>${isRes ? 'Saldo pendiente' : 'Saldo'}</td><td class="r">${fmtMoney(d.balance)}</td></tr>
     </tbody></table>
-    <footer><span>${s.deliveredAt ? `Entregado ${fmtDate(s.deliveredAt)}` : esc(delivery)}</span><span class="nw">Emitido ${fmtDate(today())} · ${esc(DB.config.businessName)}</span></footer>
+    <footer><span>${esc(d.footer)}</span><span class="nw">Emitido ${fmtDate(today())} · ${esc(DB.config.businessName)}</span></footer>
   </article>`;
   const css = [...document.styleSheets[0].cssRules].map(r => r.cssText).filter(t => /^(:root|\.receipt)/.test(t)).join('\n');
-  const doc = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(DB.config.businessName)} ${folio}</title>
-<style>${css}:root{--primary:${DB.config.primaryColor}}body{font:15px/1.45 system-ui,sans-serif;max-width:720px;margin:24px auto;padding:0 16px}button{margin-top:16px;padding:10px 16px;font:inherit}@media print{button{display:none}body{margin:0}}</style></head>
+  const doc = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(DB.config.businessName)} ${esc(d.folio)}</title>
+<style>${css}:root{--primary:${DB.config.primaryColor}}body{font:15px/1.45 system-ui,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;print-color-adjust:exact;-webkit-print-color-adjust:exact}button{margin-top:16px;padding:10px 16px;font:inherit}@media print{button{display:none}body{margin:0}}</style></head
 <body>${html}<button onclick="print()">Imprimir / Guardar PDF</button></body></html>`;
-  return { folio, html, text, doc, waUrl: waLink(s.phone, text) };
+  return { folio: d.folio, html, text, doc, waUrl: waLink(d.phone, text) };
+};
+const buildSaleReceipt = saleId => {
+  const s = DB.sales.find(x => x.id === saleId);
+  const voided = s.status === 'void';
+  const fee = Number(s.deliveryFeeAtSale ?? s.deliveryFee) || 0;
+  const deliveryName = s.deliveryNameAtSale || (s.deliveryFee > 0 ? 'A domicilio' : 'Retiro');
+  return renderReceipt({
+    docType: 'FACTURA', folio: Sales.number(s), date: s.date, customerName: s.customerName, phone: s.phone,
+    address: s.address || (fee > 0 ? 'Por confirmar' : 'Retiro en tienda'),
+    items: DB.sale_items.filter(i => i.saleId === saleId).map(i => ({ name: i.name, qty: i.qty, price: i.listPriceAtSale, total: i.lineTotal })),
+    subtotal: s.subtotal, savings: round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)), fee, deliveryName,
+    total: s.total, paid: s.paidTotal, balance: s.balanceDue, cashReceived: s.cashReceived, changeDue: s.changeDue,
+    flag: voided ? 'ANULADO' : '', stLabel: voided ? 'Anulada' : STATUS[s.status], stClass: voided ? 'bad' : s.balanceDue > 0 ? 'warn' : 'ok',
+    footer: s.deliveredAt ? `Entregado ${fmtDate(s.deliveredAt)}` : deliveryName
+  });
+};
+const buildReservationReceipt = resId => {
+  const r = DB.reservations.find(x => x.id === resId);
+  const items = Reservas.items(r).map(i => { const price = Number(Pos.product(i.productId)?.listPrice) || 0; return { name: Pos.product(i.productId)?.name ?? i.name, qty: Number(i.qty) || 0, price, total: round2((Number(i.qty) || 0) * price) }; });
+  const total = round2(items.reduce((t, i) => t + i.total, 0));
+  const paid = round2(Number(r.deposit) || 0);
+  return renderReceipt({
+    docType: 'RESERVA', folio: r.code, date: String(r.createdAt).slice(0, 10), deliveryDate: r.deliveryDate, customerName: r.customerName, phone: r.phone, address: r.address || 'Por confirmar',
+    items, subtotal: total, savings: 0, fee: null, deliveryName: '', total, paid, balance: round2(Math.max(0, total - paid)), cashReceived: 0, changeDue: 0,
+    flag: r.status === 'cancelled' ? 'CANCELADA' : '', stLabel: RES_STATUS[r.status], stClass: r.status === 'cancelled' ? 'bad' : r.status === 'converted' ? 'ok' : 'warn',
+    footer: r.status === 'converted' ? 'Convertida en venta' : 'Precios estimados de lista; el total final se calcula al facturar.'
+  });
 };
 // Navegadores que bloquean window.print(): app en pantalla de inicio de iOS, WhatsApp/Instagram/Facebook, WebView Android
 const canPrint = () => typeof window.print === 'function'
