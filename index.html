@@ -1343,12 +1343,19 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
   <form class="sheet-form" id="resForm" novalidate>
     <div class="sheet-body">
+      <label class="field">Buscar cliente registrado<input type="search" id="resCustQ" placeholder="Nombre, teléfono o q5 15 8" autocomplete="off" spellcheck="false"></label>
+      <div class="cust-suggest" id="resCustSuggest" hidden></div>
+      <button type="button" class="btn new-cust-btn" id="resNewCust">+ Nuevo cliente</button>
       <div class="pair">
         <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" list="customerPhones" inputmode="tel" maxlength="20" autocomplete="off"></span></label>
         <label class="field">Cliente<input name="name" maxlength="60" autocomplete="off"></label>
       </div>
       <input type="hidden" name="address"><div class="addr" data-addr></div>
-      <label class="field">Fecha de entrega<input type="date" name="deliveryDate"></label>
+      <div class="pair">
+        <label class="field">Fecha de entrega<input type="date" name="deliveryDate"></label>
+        <label class="field">Envío<select name="resDelivery"></select></label>
+      </div>
+      <label class="field" id="resFeeWrap">Tarifa de envío (opcional)<input type="number" name="resFee" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
       <div class="res-add">
         <label class="field">Producto<select name="pick"></select></label>
         <label class="field">Cant.<input type="number" name="pickQty" min="1" step="1" value="1" inputmode="numeric"></label>
@@ -3913,13 +3920,14 @@ const Pos = {
     $('#custSuggest').innerHTML = list.map(c => `<button type="button" role="option" data-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}${c.address ? `<small><b class="addr-hit">${esc(Addr.serialize(Addr.parse(c.address)))}</b></small>` : ''}</span><small>${esc(c.phone)}</small></button>`).join('')
       + (none ? `<button type="button" data-newcust><span>+ Registrar «${esc(raw)}»</span><small class="hint">cliente nuevo</small></button>` : '');
   },
-  newCustomer() {
+  newCustomer(prefill, cb) {
     const sf = $('#saleForm').elements;
-    const raw = sf.phone.value.trim();
+    const raw = typeof prefill === 'string' ? prefill.trim() : sf.phone.value.trim();
+    Pos.newCustCb = typeof cb === 'function' ? cb : null;
     const f = $('#newCustForm').elements;
     $('#newCustForm').reset();
     const hasLetters = /[a-záéíóúñü]/i.test(raw);
-    Phone.fill(f, hasLetters ? '' : Phone.compose(sf));
+    Phone.fill(f, hasLetters ? '' : typeof prefill === 'string' ? raw : Phone.compose(sf));
     f.name.value = hasLetters ? raw : '';
     $('#newCustModal').showModal();
     (hasLetters ? f.phone : f.name).focus();
@@ -3932,7 +3940,7 @@ const Pos = {
     if (!name) { f.name.focus(); return toast('Escribe el nombre', 'error'); }
     if (normPhone(phone).length < 7) { f.phone.focus(); return toast('Escribe un teléfono válido', 'error'); }
     const ex = findCustomer(phone);
-    if (ex) { $('#newCustModal').close(); Pos.pickCustomer(ex.id); return toast(`Ya existe: ${ex.name}`); }
+    if (ex) { $('#newCustModal').close(); (Pos.newCustCb ?? Pos.pickCustomer)(ex.id); Pos.newCustCb = null; return toast(`Ya existe: ${ex.name}`); }
     const c = { id: customerIdFor(phone), name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
     if (!commitState({
       action: 'sell',
@@ -3942,7 +3950,9 @@ const Pos = {
       affected: ['pos']
     })) return;
     $('#newCustModal').close();
-    Pos.pickCustomer(c.id);
+    (Pos.newCustCb ?? Pos.pickCustomer)(c.id);
+    Pos.newCustCb = null;
+    if ($('#custModal').open) Customers.render();
     toast(`Cliente ${name} registrado`);
   },
   pickCustomer(id) {
@@ -4169,7 +4179,38 @@ const RES_STATUS = { open: 'Abierta', converted: 'Convertida', cancelled: 'Cance
 const Reservas = {
   draft: [],
   editing: null,
-  items: r => { try { return Array.isArray(r.items) ? r.items : JSON.parse(r.items || '[]'); } catch { return []; } },
+  raw: r => { try { return Array.isArray(r.items) ? r.items : JSON.parse(r.items || '[]'); } catch { return []; } },
+  items: r => Reservas.raw(r).filter(i => i.kind !== 'delivery'),
+  delivery: r => Reservas.raw(r).find(i => i.kind === 'delivery') ?? null,
+  custId: '',
+  // Envío de la reserva con el mismo motor del POS (método + tarifa; override manual opcional)
+  ship() {
+    const f = $('#resForm').elements;
+    const m = Delivery.get(f.resDelivery.value) ?? Delivery.def();
+    if (!m) return null;
+    const ov = f.resFee.value.trim();
+    const fee = ov !== '' && Number(ov) >= 0 ? round2(Number(ov)) : round2(Number(m.fee) || 0);
+    return { kind: 'delivery', methodId: m.id, name: m.name, fee, override: ov !== '' && fee !== round2(Number(m.fee) || 0) };
+  },
+  pick(id) {
+    const c = DB.customers.find(x => x.id === id);
+    if (!c) return;
+    const f = $('#resForm').elements;
+    Reservas.custId = c.id;
+    Phone.fill(f, c.phone);
+    f.name.value = c.name || '';
+    f.address.value = c.address || '';
+    $('#resCustQ').value = '';
+    $('#resCustSuggest').hidden = true;
+    Reservas.preview();
+  },
+  suggest() {
+    const raw = $('#resCustQ').value.trim();
+    const list = raw.length < 2 ? [] : DB.customers.map(c => [c, custScore(c, raw)]).filter(([, sc]) => sc !== null).sort((a, b) => a[1] - b[1] || String(a[0].name).localeCompare(String(b[0].name), 'es')).slice(0, 6).map(([c]) => c);
+    $('#resCustSuggest').hidden = !list.length && raw.length < 2;
+    $('#resCustSuggest').innerHTML = list.map(c => `<button type="button" data-res-cust="${esc(c.id)}"><span>${esc(c.name || 'Sin nombre')}${c.address ? `<small><b class="addr-hit">${esc(Addr.serialize(Addr.parse(c.address)))}</b></small>` : ''}</span><small>${esc(c.phone)}</small></button>`).join('')
+      + (raw.length >= 2 && !list.length ? `<button type="button" data-res-newcust><span>+ Registrar «${esc(raw)}»</span><small class="hint">cliente nuevo</small></button>` : '');
+  },
   est: items => round2(items.reduce((t, i) => t + (Number(i.qty) || 0) * (Pos.product(i.productId)?.listPrice ?? 0), 0)),
   open() {
     if (!guard('sell')) return;
@@ -4181,7 +4222,7 @@ const Reservas = {
     const list = DB.reservations.filter(r => !st || r.status === st).sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)));
     $('#resList').innerHTML = list.length ? list.map(r => {
       const items = Reservas.items(r);
-      const est = Reservas.est(items);
+      const est = round2(Reservas.est(items) + (Reservas.delivery(r)?.fee ?? 0));
       return `<article class="res-card">
         <header><b>${esc(r.code)} · ${esc(r.customerName || r.phone || 'Sin nombre')}</b><span class="badge ${r.status === 'open' ? 'promo' : r.status === 'converted' ? 'ok' : 'bad'}">${RES_STATUS[r.status]}</span></header>
         <small>Entrega <span class="nw">${r.deliveryDate ? fmtDate(r.deliveryDate) : 'sin fecha'}</span>${r.phone ? ` · <span class="nw">${esc(r.phone)}</span>` : ''}</small>
@@ -4198,6 +4239,13 @@ const Reservas = {
     Reservas.draft = r ? Reservas.items(r).map(i => ({ ...i })) : [];
     const f = $('#resForm').elements;
     $('#resForm').reset();
+    Reservas.custId = r?.customerId ?? '';
+    $('#resCustSuggest').hidden = true;
+    const del = r ? Reservas.delivery(r) : null;
+    f.resDelivery.innerHTML = (Delivery.active().map(m => `<option value="${esc(m.id)}">${esc(Delivery.label(m))}</option>`).join('')) || '<option value="">Retiro · $0.00</option>';
+    f.resDelivery.value = del?.methodId && Delivery.get(del.methodId) ? del.methodId : Delivery.def()?.id ?? '';
+    f.resFee.value = del?.override ? del.fee : '';
+    $('#resFeeWrap').hidden = !can('manage_delivery');
     Phone.fill(f, r?.phone);
     f.name.value = r?.customerName ?? '';
     f.address.value = r?.address ?? '';
@@ -4216,9 +4264,13 @@ const Reservas = {
     Reservas.preview();
   },
   preview() {
+    const f = $('#resForm').elements;
     const est = Reservas.est(Reservas.draft);
-    const dep = round2(Number($('#resForm').elements.deposit.value) || 0);
-    $('#resPreview').innerHTML = `<div><dt>Estimado (precio de lista)</dt><dd>${fmtMoney(est)}</dd></div><div><dt>Adelanto</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>Saldo estimado</dt><dd>${fmtMoney(Math.max(0, est - dep))}</dd></div>`;
+    const sh = Reservas.ship();
+    const fee = sh?.fee ?? 0;
+    const dep = round2(Number(f.deposit.value) || 0);
+    f.resFee.placeholder = (Delivery.get(f.resDelivery.value)?.fee ?? 0).toFixed(2);
+    $('#resPreview').innerHTML = `<div><dt>Productos (precio de lista)</dt><dd>${fmtMoney(est)}</dd></div><div><dt>Envío · ${esc(sh?.name ?? 'Retiro')}</dt><dd>${fmtMoney(fee)}</dd></div><div><dt>Total estimado</dt><dd>${fmtMoney(est + fee)}</dd></div><div><dt>Adelanto</dt><dd>−${fmtMoney(dep)}</dd></div><div class="grand"><dt>Saldo estimado</dt><dd>${fmtMoney(Math.max(0, est + fee - dep))}</dd></div>`;
   },
   add() {
     const f = $('#resForm').elements;
@@ -4240,20 +4292,34 @@ const Reservas = {
     if (!Reservas.draft.length || Reservas.draft.some(i => !(Number(i.qty) >= 1))) return toast('Agrega al menos un producto con cantidad válida', 'error');
     if (!(dep >= 0)) return toast('Adelanto inválido', 'error');
     const old = DB.reservations.find(x => x.id === Reservas.editing);
-    const items = Reservas.draft.map(i => ({ productId: i.productId, name: Pos.product(i.productId)?.name ?? i.name, qty: Math.floor(Number(i.qty)) }));
+    const lines = Reservas.draft.map(i => ({ productId: i.productId, name: Pos.product(i.productId)?.name ?? i.name, qty: Math.floor(Number(i.qty)) }));
+    const sh = Reservas.ship();
+    const items = sh ? [...lines, sh] : lines;
     const now = new Date().toISOString();
+    // Upsert del cliente por teléfono canónico (mismo id si ya existe; nunca duplica)
+    const address = f.address.value.trim();
+    const ex = normPhone(phone).length >= 7 ? findCustomer(phone) : null;
+    let cust = null;
+    if (normPhone(phone).length >= 7) {
+      cust = ex ? { ...ex, name: name || ex.name, address: address || ex.address, updatedAt: now } : { id: customerIdFor(phone), name, phone, address, notes: '', updatedAt: now };
+      if (ex && ex.name === cust.name && String(ex.address ?? '') === String(cust.address ?? '')) cust = { ...ex, keep: true };
+    }
     const rec = {
       ...(old ?? { id: uid(), code: nextFolio('R', DB.reservations, 'code', 4), devicePrefix: Device.prefix, status: 'open', saleId: '', createdAt: now, clientTxId: uid(), ...actor() }),
-      customerId: findCustomer(phone)?.id ?? '', customerName: name, phone, address: f.address.value.trim(), deliveryDate: f.deliveryDate.value,
-      items, estTotal: Reservas.est(items), deposit: round2(dep), depositMethod: f.depositMethod.value, notes: f.notes.value.trim(), updatedAt: now, syncStatus: 'pending_sync'
+      customerId: cust?.id ?? Reservas.custId ?? '', customerName: name, phone, address, deliveryDate: f.deliveryDate.value,
+      items, estTotal: round2(Reservas.est(lines) + (sh?.fee ?? 0)), deposit: round2(dep), depositMethod: f.depositMethod.value, notes: f.notes.value.trim(), updatedAt: now, syncStatus: 'pending_sync'
     };
     if (!commitState({
       action: 'sell',
-      patch: () => { DB.reservations = old ? DB.reservations.map(x => x.id === old.id ? rec : x) : [...DB.reservations, rec]; },
+      patch: () => {
+        DB.reservations = old ? DB.reservations.map(x => x.id === old.id ? rec : x) : [...DB.reservations, rec];
+        if (cust && !cust.keep) DB.customers = DB.customers.some(x => x.id === cust.id) ? DB.customers.map(x => x.id === cust.id ? cust : x) : [...DB.customers, cust];
+      },
       audit: [audit('reservations', rec.id, old ? 'update' : 'create', `${rec.code} · ${name || phone} · ${items.reduce((t, i) => t + i.qty, 0)} uds · entrega ${rec.deliveryDate || 'sin fecha'} · adelanto ${fmtMoney(rec.deposit)}`)],
-      sync: [['save', 'reservations', rec.id]],
-      affected: ['reservations']
+      sync: [['save', 'reservations', rec.id], ...(cust && !cust.keep ? [['save', 'customers', cust.id]] : [])],
+      affected: ['reservations', 'pos']
     })) return;
+    if ($('#custModal').open) Customers.render();
     $('#resFormModal').close();
     toast(old ? 'Reserva actualizada' : `Reserva ${rec.code} guardada`);
   },
@@ -4298,6 +4364,10 @@ const Reservas = {
     Pos.render();
     const f = $('#saleForm').elements;
     Phone.fill(f, r.phone);
+    const del = Reservas.delivery(r);
+    if (del && Delivery.get(del.methodId)) f.deliveryMethodId.value = del.methodId;
+    f.deliveryFeeOverride.value = del?.override && can('manage_delivery') ? del.fee : '';
+    Pos.feeUi();
     Pos.matchPhone();
     if (!f.name.value) f.name.value = r.customerName;
     if (!f.address.value) f.address.value = r.address;
@@ -4320,6 +4390,14 @@ $('#resForm').addEventListener('input', e => {
   }
   Reservas.preview();
 });
+$('#resCustQ').addEventListener('input', Reservas.suggest);
+$('#resNewCust').addEventListener('click', () => Pos.newCustomer($('#resCustQ').value || Phone.compose($('#resForm').elements), Reservas.pick));
+$('#resCustSuggest').addEventListener('click', e => {
+  const b = e.target.closest('[data-res-cust]');
+  if (b) return Reservas.pick(b.dataset.resCust);
+  if (e.target.closest('[data-res-newcust]')) Pos.newCustomer($('#resCustQ').value, Reservas.pick);
+});
+$('#resForm').addEventListener('change', e => { if (e.target.name === 'resDelivery') { e.target.form.elements.resFee.value = ''; Reservas.preview(); } });
 $('#resForm').addEventListener('click', e => {
   const k = e.target.closest('[data-res-del]')?.dataset.resDel;
   if (k !== undefined) { Reservas.draft.splice(Number(k), 1); Reservas.lines(); }
@@ -4406,7 +4484,8 @@ const buildReservationReceipt = resId => {
   const paid = round2(Number(r.deposit) || 0);
   return renderReceipt({
     docType: 'RESERVA', folio: r.code, date: String(r.createdAt).slice(0, 10), deliveryDate: r.deliveryDate, customerName: r.customerName, phone: r.phone, address: r.address || 'Por confirmar',
-    items, subtotal: total, savings: 0, fee: null, deliveryName: '', total, paid, balance: round2(Math.max(0, total - paid)), cashReceived: 0, changeDue: 0,
+    items, subtotal: total, savings: 0, fee: Reservas.delivery(r) ? Reservas.delivery(r).fee : null, deliveryName: Reservas.delivery(r)?.name ?? '',
+    total: round2(total + (Reservas.delivery(r)?.fee ?? 0)), paid, balance: round2(Math.max(0, total + (Reservas.delivery(r)?.fee ?? 0) - paid)), cashReceived: 0, changeDue: 0,
     flag: r.status === 'cancelled' ? 'CANCELADA' : '', stLabel: RES_STATUS[r.status], stClass: r.status === 'cancelled' ? 'bad' : r.status === 'converted' ? 'ok' : 'warn',
     footer: r.status === 'converted' ? 'Convertida en venta' : 'Precios estimados de lista; el total final se calcula al facturar.'
   });
@@ -4812,7 +4891,7 @@ $('#cart').addEventListener('input', e => {
 }));
 [$('#saleForm'), $('#posCustomer')].forEach(el => el.addEventListener('click', e => {
   if (e.target.id === 'saveFee') return Pos.saveFee();
-  if (e.target.id === 'newCustomerBtn' || e.target.closest('[data-newcust]')) return Pos.newCustomer();
+  if (e.target.id === 'newCustomerBtn' || e.target.closest('[data-newcust]')) return Pos.newCustomer(undefined, null);
   if (e.target.id === 'sendAccount') {
     const f = $('#saleForm').elements;
     const c = findCustomer(Phone.compose(f));
