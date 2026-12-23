@@ -188,6 +188,11 @@ dialog.modal.drawer[open]{display:flex}
 .res-sku-t .r{text-align:right;white-space:nowrap}
 .res-sku-t tfoot td{font-weight:700;border-bottom:0}
 @media(max-width:859px){.res-sku-f{grid-template-columns:1fr 1fr}.res-sku-f input{grid-column:1/-1}}
+.line.bonus{border-left:3px solid var(--ok,#15803d)}
+.pf-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:8px 0}
+@media(max-width:859px){.pf-filters{grid-template-columns:1fr 1fr}}
+.pf-sum{margin-top:10px}
+.pf-sum>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -808,7 +813,15 @@ tr.void td:not(:last-child){text-decoration:line-through}
     </details>
     <details class="card history">
       <summary>Compras recientes <span class="badge" id="purchaseCount"></span></summary>
+      <div class="dash-filters pf-filters">
+        <label class="field">Desde<input type="date" id="pfFrom"></label>
+        <label class="field">Hasta<input type="date" id="pfTo"></label>
+        <label class="field">Proveedor<select id="pfSupplier"><option value="">Todos</option></select></label>
+        <label class="field">SKU / producto / nota<input type="search" id="pfQ" placeholder="Buscar" autocomplete="off"></label>
+      </div>
       <div class="table-wrap" id="purchaseTable"></div>
+      <details class="pf-sum" open><summary>Consolidado por proveedor</summary><div class="btn-row"><button type="button" class="btn sm" data-pf-csv="supplier">Descargar CSV</button></div><div class="table-wrap" id="pfBySupplier"></div></details>
+      <details class="pf-sum" open><summary>Consolidado por SKU</summary><div class="btn-row"><button type="button" class="btn sm" data-pf-csv="sku">Descargar CSV</button></div><div class="table-wrap" id="pfBySku"></div></details>
     </details>
     <details class="card history">
       <summary>Ajustes de inventario <span class="badge" id="adjustCount"></span></summary>
@@ -919,6 +932,10 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <summary>Clientes <span class="badge" id="customerCount"></span></summary>
         <div class="chart-tools"><input type="search" id="customerSearch" placeholder="Buscar cliente o teléfono" aria-label="Buscar cliente"></div>
         <div class="table-wrap" id="customerTable"></div>
+      </details>
+      <details class="card history span" open id="tsCard">
+        <summary>Trade spend (bonificaciones)</summary>
+        <div class="card-body" id="tsBody"></div>
       </details>
       <details class="card history span" open id="byProductCard">
         <summary>Ventas por producto</summary>
@@ -1573,6 +1590,10 @@ const cleanScriptUrl = raw => {
   return m ? m[0].replace(/\/dev$/i, '/exec') : v;
 };
 // Diagnóstico exacto de una respuesta que no es JSON válido de Apps Script
+const isBonus = i => i?.manualDiscType === 'bonus';
+// Precuenta mientras haya saldo; Factura al quedar pagada (derivado del estado: sin columnas nuevas)
+const saleDoc = s => (s.status === 'paid' || (Number(s.balanceDue) || 0) <= 0 ? 'FACTURA' : 'PRECUENTA');
+const saleDocLabel = s => (saleDoc(s) === 'FACTURA' ? 'Factura' : 'Precuenta');
 const syncDiag = (status, ct, raw) => {
   const head = `HTTP ${status} · ${ct || 'sin content-type'}`;
   if (!raw.trim()) return `HTTP ${status} - cuerpo vacío`;
@@ -3271,19 +3292,67 @@ const Catalog = {
     </tr>`;
   },
 
+  // Compras filtradas (fecha, proveedor, SKU/producto/nota/folio); los consolidados excluyen anuladas
+  purchaseRows() {
+    const from = $('#pfFrom').value, to = $('#pfTo').value, sup = $('#pfSupplier').value, q = norm($('#pfQ').value.trim());
+    return DB.purchases.filter(c => {
+      const p = DB.products.find(x => x.id === c.productId);
+      return (!from || String(c.date) >= from) && (!to || String(c.date) <= to) && (!sup || norm(c.supplierNote) === norm(sup))
+        && (!q || norm(`${p?.sku ?? ''} ${p?.name ?? ''} ${c.supplierNote ?? ''} ${c.id}`).includes(q));
+    }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  },
+  purchaseGroups(list, by) {
+    const m = new Map();
+    list.filter(c => !c.voided).forEach(c => {
+      const p = DB.products.find(x => x.id === c.productId);
+      const k = by === 'supplier' ? (c.supplierNote || 'Sin proveedor') : (p?.sku || c.productId);
+      const o = m.get(k) ?? (by === 'supplier' ? { Proveedor: k, Compras: 0, SKUs: new Set(), Unidades: 0, 'Costo total': 0 } : { SKU: k, Producto: p?.name ?? 'Producto eliminado', Compras: 0, Proveedores: new Set(), Unidades: 0, 'Costo total': 0 });
+      o.Compras++;
+      (by === 'supplier' ? o.SKUs : o.Proveedores).add(by === 'supplier' ? (p?.sku || c.productId) : (c.supplierNote || 'Sin proveedor'));
+      o.Unidades += (Number(c.packQty) || 0) * (Number(c.unitsPerPack) || 0);
+      o['Costo total'] = round2(o['Costo total'] + (Number(c.packTotalCost) || 0));
+      m.set(k, o);
+    });
+    return [...m.values()].map(o => ({ ...o, [by === 'supplier' ? 'SKUs' : 'Proveedores']: by === 'supplier' ? o.SKUs.size : [...o.Proveedores].join(', '), 'Costo unit. prom.': o.Unidades ? round2(o['Costo total'] / o.Unidades) : 0 }))
+      .sort((a, b) => b['Costo total'] - a['Costo total']);
+  },
+  groupTable(rows) {
+    if (!rows.length) return emptyState('Sin compras', 'No hay compras vigentes con esos filtros.');
+    const cols = Object.keys(rows[0]);
+    const money = k => ['Costo total', 'Costo unit. prom.'].includes(k);
+    const tot = rows.reduce((t, o) => ({ u: t.u + o.Unidades, c: round2(t.c + o['Costo total']), n: t.n + o.Compras }), { u: 0, c: 0, n: 0 });
+    return `<table class="table compact"><thead><tr>${cols.map(k => `<th class="${typeof rows[0][k] === 'number' ? 'num' : ''}">${k}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(o => `<tr>${cols.map(k => `<td class="${typeof o[k] === 'number' ? 'num' : ''}">${money(k) ? fmtMoney(o[k]) : typeof o[k] === 'number' ? fmtNum(o[k]) : esc(o[k])}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr>${cols.map((k, i) => `<td class="${i ? 'num' : ''}">${i === 0 ? 'Total' : k === 'Compras' ? fmtNum(tot.n) : k === 'Unidades' ? fmtNum(tot.u) : k === 'Costo total' ? fmtMoney(tot.c) : k === 'Costo unit. prom.' ? fmtMoney(tot.u ? tot.c / tot.u : 0) : ''}</td>`).join('')}</tr></tfoot></table>`;
+  },
+  purchaseCsv(by) {
+    exportExcel(Catalog.purchaseGroups(Catalog.purchaseRows(), by), `compras-por-${by === 'supplier' ? 'proveedor' : 'sku'}`, { format: 'csv' });
+  },
   renderPurchases() {
     const LIMIT = 50;
-    const total = DB.purchases.length;
-    const list = [...DB.purchases].reverse().sort((a, b) => b.date.localeCompare(a.date)).slice(0, LIMIT);
+    const sel = $('#pfSupplier');
+    const opts = suppliers();
+    if (sel.dataset.key !== opts.join('|')) {
+      const cur = sel.value;
+      sel.innerHTML = '<option value="">Todos</option>' + opts.map(o => `<option>${esc(o)}</option>`).join('');
+      sel.value = opts.includes(cur) ? cur : '';
+      sel.dataset.key = opts.join('|');
+    }
+    const all = Catalog.purchaseRows();
+    const total = all.length;
+    const list = all.slice(0, LIMIT);
+    $('#pfBySupplier').innerHTML = Catalog.groupTable(Catalog.purchaseGroups(all, 'supplier'));
+    $('#pfBySku').innerHTML = Catalog.groupTable(Catalog.purchaseGroups(all, 'sku'));
     $('#purchaseCount').textContent = total > LIMIT ? `${LIMIT} de ${fmtNum(total)}` : total;
     $('#purchaseTable').innerHTML = !total
-      ? emptyState('Sin compras registradas', 'Cada compra confirmada aparecerá aquí.')
+      ? emptyState(DB.purchases.length ? 'Sin coincidencias' : 'Sin compras registradas', DB.purchases.length ? 'Ajusta los filtros.' : 'Cada compra confirmada aparecerá aquí.')
       : `<table class="table">
           <thead><tr><th>Producto</th><th>Fecha</th><th class="num">Packs × uds</th><th class="num">Unidades</th><th class="num">Costo unitario</th><th class="num">Costo total</th><th>Proveedor/nota</th><th></th></tr></thead>
           <tbody>${list.map(c => {
             const units = c.packQty * c.unitsPerPack;
+            const p = DB.products.find(x => x.id === c.productId);
             return `<tr class="${c.voided ? 'void' : ''}">
-              <td class="two"><strong>${esc(DB.products.find(p => p.id === c.productId)?.name ?? 'Producto eliminado')}</strong> ${c.voided ? '<span class="badge bad">Anulada</span>' : ''}</td>
+              <td class="two"><strong>${esc(p?.name ?? 'Producto eliminado')}</strong>${p?.sku ? ` <small>${esc(p.sku)}</small>` : ''} ${c.voided ? '<span class="badge bad">Anulada</span>' : ''}</td>
               <td class="date">${esc(fmtDate(c.date))}</td>
               <td class="num" data-label="Packs × uds">${fmtNum(c.packQty)} × ${fmtNum(c.unitsPerPack)}</td>
               <td class="num" data-label="Unidades">${fmtNum(units)}</td>
@@ -3704,6 +3773,7 @@ const Pos = {
     const product = Pos.product(line.productId);
     const promo = Promos.current(line.productId);
     const { qty } = line;
+    if (line.manualDiscType === 'bonus' && can('edit_promos')) return { product, promo: null, gross: 0, promoDiscAmount: 0, manualDiscAmount: 0, net: 0, belowCost: false, bonus: true, bonusValue: round2(qty * product.listPrice) };
     const type = can('edit_promos') ? line.manualDiscType : 'none';
     const promoOn = can('edit_promos') ? line.promoOn : true;
     const value = Number(line.manualDiscValue) || 0;
@@ -3831,11 +3901,12 @@ const Pos = {
 
   renderCart() {
     const edit = can('edit_promos');
-    $('#cart').innerHTML = Pos.cart.map(l => {
+    $('#cart').innerHTML = Pos.cart.map((l, i) => {
       const { product: p, promo } = Pos.price(l);
-      const manual = edit && l.manualDiscType !== 'none';
-      return `<div class="line" data-id="${esc(p.id)}">
-        <div class="line-head"><span class="thumb">${thumb(p)}</span><span>${esc(p.name)}<small>${fmtMoney(p.listPrice)}/ud</small></span><strong data-out="net"></strong>
+      const bonus = edit && l.manualDiscType === 'bonus';
+      const manual = edit && !['none', 'bonus'].includes(l.manualDiscType);
+      return `<div class="line${bonus ? ' bonus' : ''}" data-id="${esc(p.id)}" data-i="${i}">
+        <div class="line-head"><span class="thumb">${thumb(p)}</span><span>${esc(p.name)}${bonus ? ' <span class="badge ok">BONIFICADO</span>' : ''}<small>${fmtMoney(p.listPrice)}/ud</small></span><strong data-out="net"></strong>
           <button type="button" class="icon-btn" data-remove aria-label="Quitar ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
         <div class="line-ctl">
           <div class="stepper">
@@ -3844,8 +3915,9 @@ const Pos = {
             <button type="button" data-step="1" aria-label="Sumar unidad">+</button>
           </div>
           ${edit ? `<select data-f="manualDiscType" aria-label="Descuento manual">
-            ${[['none', 'Sin desc.'], ['pct', 'Desc. %'], ['amount', 'Desc. $']].map(([v, t]) => `<option value="${v}" ${l.manualDiscType === v ? 'selected' : ''}>${t}</option>`).join('')}
+            ${[['none', 'Sin desc.'], ['pct', 'Desc. %'], ['amount', 'Desc. $'], ['bonus', 'Bonificado']].map(([v, t]) => `<option value="${v}" ${l.manualDiscType === v ? 'selected' : ''}>${t}</option>`).join('')}
           </select>` : ''}
+          ${edit && !bonus && !Pos.cart.some(x => x.productId === l.productId && x.manualDiscType === 'bonus') ? '<button type="button" class="btn sm" data-bonus>+ Bonif.</button>' : ''}
           ${manual ? `<input type="number" data-f="manualDiscValue" value="${esc(l.manualDiscValue)}" min="0" ${l.manualDiscType === 'pct' ? 'max="100"' : ''} step="0.01" inputmode="decimal" aria-label="Valor del descuento" placeholder="0">` : ''}
         </div>
         ${promo ? edit ? `<label class="check"><input type="checkbox" data-f="promoOn" ${l.promoOn ? 'checked' : ''}><span data-out="promo"></span></label>` : '<p class="check"><span data-out="promo"></span></p>' : ''}
@@ -3860,7 +3932,7 @@ const Pos = {
     Pos.cart.forEach((l, i) => {
       const c = Pos.price(l);
       const el = $$('#cart .line')[i];
-      $('[data-out=net]', el).textContent = fmtMoney(c.net);
+      $('[data-out=net]', el).textContent = c.bonus ? `${fmtMoney(0)} · bonif.` : fmtMoney(c.net);
       const warn = $('[data-out=warn]', el);
       warn.hidden = !c.belowCost;
       warn.textContent = !c.belowCost ? '' : can('view_costs') ? `Neto ${fmtMoney(c.net / l.qty)}/ud, por debajo del costo ${fmtMoney(c.product.avgCostUnit)}/ud` : 'Precio por debajo del costo: avisa al administrador';
@@ -3897,8 +3969,8 @@ const Pos = {
     for (const l of Pos.cart) {
       const p = Pos.product(l.productId);
       if (!Number.isInteger(l.qty) || l.qty < 1) return `Cantidad inválida en ${p.name}`;
-      if (l.qty > p.stockUnits) return `Solo hay ${fmtNum(p.stockUnits)} uds de ${p.name}`;
-      if (can('edit_promos') && l.manualDiscType !== 'none') {
+      if (l.qty + Pos.other(l) > p.stockUnits) return `Solo hay ${fmtNum(p.stockUnits)} uds de ${p.name}`;
+      if (can('edit_promos') && !['none', 'bonus'].includes(l.manualDiscType)) {
         const v = Number(l.manualDiscValue);
         if (l.manualDiscValue === '' || !(v >= 0) || (l.manualDiscType === 'pct' && v > 100)) return `Descuento inválido en ${p.name}`;
       }
@@ -3961,15 +4033,17 @@ const Pos = {
   toggleBar() { $('#cartBar').hidden = !Pos.cart.length || Pos.ticketVisible; },
 
   add(id) {
-    const line = Pos.cart.find(l => l.productId === id);
+    const line = Pos.cart.find(l => l.productId === id && l.manualDiscType !== 'bonus');
     if (line) return Pos.step(line, 1);
     Pos.cart.push({ productId: id, qty: 1, promoOn: true, manualDiscType: 'none', manualDiscValue: '' });
     Pos.renderCart();
   },
+  // Unidades del mismo producto en otras líneas (cobrada + bonificada comparten stock)
+  other: line => Pos.cart.filter(l => l !== line && l.productId === line.productId).reduce((t, l) => t + (Number(l.qty) || 0), 0),
   step(line, delta) {
     const { stockUnits } = Pos.product(line.productId);
     const qty = line.qty + delta;
-    if (qty > stockUnits) return toast(`Solo hay ${fmtNum(stockUnits)} uds en stock`, 'error');
+    if (qty + Pos.other(line) > stockUnits) return toast(`Solo hay ${fmtNum(stockUnits)} uds en stock`, 'error');
     if (qty < 1) Pos.cart = Pos.cart.filter(l => l !== line);
     else line.qty = qty;
     Pos.renderCart();
@@ -4238,7 +4312,7 @@ const Pos = {
       return {
         id: uid(), saleId: sale.id, productId: l.productId, name: c.product.name, qty: l.qty, listPriceAtSale: c.product.listPrice,
         promotionId: c.promoDiscAmount ? c.promo.id : '', promoDiscAmount: c.promoDiscAmount,
-        manualDiscType: c.manualDiscAmount ? c.discType : 'none', manualDiscValue: c.manualDiscAmount ? c.discValue : 0, manualDiscAmount: c.manualDiscAmount,
+        manualDiscType: c.bonus ? 'bonus' : c.manualDiscAmount ? c.discType : 'none', manualDiscValue: c.manualDiscAmount ? c.discValue : 0, manualDiscAmount: c.manualDiscAmount,
         lineTotal: c.net, unitCostAtSale: c.product.avgCostUnit
       };
     });
@@ -4632,13 +4706,13 @@ $('#resList').addEventListener('click', e => {
 const renderReceipt = d => {
   const isRes = d.docType === 'RESERVA';
   const text = [
-    `*${DB.config.businessName}* · ${isRes ? 'Reserva' : 'Pedido'} ${d.folio}${d.flag ? ` (${d.flag})` : ''}`,
+    `*${DB.config.businessName}* · ${isRes ? 'Reserva' : d.docType === 'PRECUENTA' ? 'Precuenta' : 'Factura'} ${d.folio}${d.flag ? ` (${d.flag})` : ''}`,
     `Fecha: ${fmtDate(d.date)}`,
     isRes && d.deliveryDate ? `Entrega programada: ${fmtDate(d.deliveryDate)}` : false,
     `Cliente: ${d.customerName}`,
     `Entrega: ${Addr.pretty(d.address)}`,
     '',
-    ...d.items.map(i => `• ${i.qty} × ${i.name}: ${fmtMoney(i.total)}`),
+    ...d.items.map(i => `• ${i.qty} × ${i.name}: ${i.bonus ? `BONIFICADO (${fmtMoney(0)})` : fmtMoney(i.total)}`),
     '',
     d.savings > 0 ? (isRes || /excl\./.test(d.discLabel ?? '') ? `${d.discLabel ?? 'Descuento'}: −${fmtMoney(d.savings)}` : `Ahorro incluido: ${fmtMoney(d.savings)}`) : false,
     d.fee !== null ? `Envío (${d.deliveryName}): ${fmtMoney(d.fee)}` : false,
@@ -4648,7 +4722,7 @@ const renderReceipt = d => {
     `${isRes ? 'Saldo pendiente' : 'Saldo'}: ${fmtMoney(d.balance)}`
   ].filter(l => l !== false).join('\n');
   const html = `<article class="receipt" data-doc="${d.docType}">
-    <header>${logoImg()}<div><h1>${esc(DB.config.businessName)}</h1><span>${isRes ? 'Comprobante de reserva' : 'Comprobante de venta'}</span></div><span class="st ${d.stClass}">${esc(d.stLabel)}</span></header>
+    <header>${logoImg()}<div><h1>${esc(DB.config.businessName)}</h1><span>${isRes ? 'Comprobante de reserva' : d.docType === 'PRECUENTA' ? 'Precuenta · pendiente de pago' : 'Factura'}</span></div><span class="st ${d.stClass}">${esc(d.stLabel)}</span></header>
     <div class="meta">
       <div><small>Folio</small><strong class="nw">${esc(d.folio)}</strong></div>
       <div><small>${isRes ? 'Fecha de reserva' : 'Fecha'}</small><strong class="nw">${fmtDate(d.date)}</strong></div>
@@ -4658,7 +4732,7 @@ const renderReceipt = d => {
     <div class="kpis"><div><small>${isRes ? 'Total estimado' : 'Total'}</small><strong>${fmtMoney(d.total)}</strong></div><div><small>${isRes ? 'Anticipo' : 'Pagado'}</small><strong>${fmtMoney(d.paid)}</strong></div><div><small>${isRes ? 'Saldo pendiente' : 'Saldo'}</small><strong>${fmtMoney(d.balance)}</strong></div></div>
     <table class="items"><colgroup><col class="c-desc"><col class="c-qty"><col class="c-price"><col class="c-sub"></colgroup>
       <thead><tr><th>Descripción</th><th class="c">Cant.</th><th class="r">Precio</th><th class="r">Subtotal</th></tr></thead>
-      <tbody>${d.items.map(i => `<tr><td class="wrap">${esc(i.name)}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${fmtMoney(i.price)}</td><td class="r">${fmtMoney(i.total)}</td></tr>`).join('')}</tbody></table>
+      <tbody>${d.items.map(i => `<tr><td class="wrap">${esc(i.name)}${i.bonus ? ' <b>BONIFICADO</b>' : ''}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${i.bonus ? fmtMoney(0) : fmtMoney(i.price)}</td><td class="r">${fmtMoney(i.bonus ? 0 : i.total)}</td></tr>`).join('')}</tbody></table>
     <table class="tot"><tbody>
       <tr><td>Subtotal</td><td class="r">${fmtMoney(d.subtotal)}</td></tr>
       ${d.savings > 0 ? `<tr><td>${esc(d.discLabel ?? 'Descuentos')}</td><td class="r">−${fmtMoney(d.savings)}</td></tr>` : ''}
@@ -4682,9 +4756,9 @@ const buildSaleReceipt = saleId => {
   const fee = Number(s.deliveryFeeAtSale ?? s.deliveryFee) || 0;
   const deliveryName = s.deliveryNameAtSale || (s.deliveryFee > 0 ? 'A domicilio' : 'Retiro');
   return renderReceipt({
-    docType: 'FACTURA', folio: Sales.number(s), date: s.date, customerName: s.customerName, phone: s.phone,
+    docType: saleDoc(s), folio: Sales.number(s), date: s.date, customerName: s.customerName, phone: s.phone,
     address: s.address || (fee > 0 ? 'Por confirmar' : 'Retiro en tienda'),
-    items: DB.sale_items.filter(i => i.saleId === saleId).map(i => ({ name: i.name, qty: i.qty, price: i.listPriceAtSale, total: i.lineTotal })),
+    items: DB.sale_items.filter(i => i.saleId === saleId).map(i => ({ name: i.name, qty: i.qty, price: i.listPriceAtSale, total: i.lineTotal, bonus: isBonus(i) })),
     subtotal: s.subtotal, savings: round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)), fee, deliveryName,
     discLabel: SkuExclude.label('Descuentos', (/excl\. SKUs: ([^·]+)/.exec(DB.audit_log.find(a => a.entityId === s.id && /excl\. SKUs/.test(String(a.summary)))?.summary ?? '')?.[1] ?? '').split(',').map(x => x.trim()).filter(Boolean)),
     total: s.total, paid: s.paidTotal, balance: s.balanceDue, cashReceived: s.cashReceived, changeDue: s.changeDue,
@@ -4913,21 +4987,23 @@ const Sales = {
     const payments = DB.payments.filter(p => p.saleId === s.id);
     const logs = DB.audit_log.filter(l => l.entityId === s.id);
     const open = live(s);
-    $('#saleTitle').textContent = `Factura ${Sales.number(s)}`;
+    $('#saleTitle').textContent = `${saleDocLabel(s)} ${Sales.number(s)}`;
+    const ts = tradeSpendOf(DB.sale_items.filter(i => i.saleId === s.id));
     $('#saleDetail').innerHTML = `
       <div class="print-only">
-        <div class="print-head" style="display:flex"><div><h1>${esc(DB.config.businessName)}</h1><small>Factura ${Sales.number(s)} · ${fmtDate(s.date)}</small></div>${logoImg()}</div>
+        <div class="print-head" style="display:flex"><div><h1>${esc(DB.config.businessName)}</h1><small>${saleDocLabel(s)} ${Sales.number(s)} · ${fmtDate(s.date)}</small></div>${logoImg()}</div>
       </div>
       <div class="pair">
         <div><strong>${esc(s.customerName)}</strong><br>${esc(s.phone)}<br>${esc(s.address)}</div>
         ${!open || s.status === 'paid' ? `<div>${Sales.badge(s)} ${s.deliveredAt ? `<span class="badge ok">Entregado ${fmtDate(s.deliveredAt)}</span>` : open ? '<button type="button" class="btn sm no-print" id="markDelivered">Marcar entregado</button>' : ''}</div>` : `<div><label class="field no-print">Estado<select id="saleStatus">${['pending', 'delivered'].map(k => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${STATUS[k]}</option>`).join('')}</select></label><span class="print-only">${Sales.badge(s)}</span></div>`}
       </div>
-      ${open && can('void_sale') ? `<div class="pair no-print"><label class="field">Fecha de venta<input type="date" id="saleDateEdit" value="${esc(ymd(s.date))}"${s.commissionSettled ? ' disabled title="Comisión liquidada: fecha bloqueada"' : ''}></label></div>` : ''}
+      ${open && can('void_sale') ? `<div class="pair no-print"><label class="field">Fecha de venta<input type="date" id="saleDateEdit" value="${esc(ymd(s.date))}"${s.commissionSettled ? ' disabled title="Comisión liquidada: fecha bloqueada"' : ''}></label><label class="field">Fecha de entrega<input type="date" id="saleDeliveryEdit" value="${esc(ymd(s.deliveredAt) || '')}"></label></div>` : ''}
       ${can('manage') ? `<p class="sync-note no-print">${s.syncStatus === 'synced' ? 'Sincronizada con Google Sheets' : DB.config.scriptUrl ? 'Pendiente de sincronizar' : 'Guardada solo en este dispositivo'} · Tx ${esc(s.clientTxId)}</p>` : ''}
       ${open ? '' : `<p class="alert">Anulada el ${fmtDate(s.voidedAt.slice(0, 10))}: ${esc(s.voidReason)}. El stock fue devuelto.${s.paidTotal > 0 ? ` Se habían cobrado ${fmtMoney(s.paidTotal)}; la devolución al cliente se gestiona aparte.` : ''}</p>`}
       <dl class="summary">
-        ${DB.sale_items.filter(i => i.saleId === s.id).map(i => `<div><dt>${fmtNum(i.qty)} × ${esc(i.name)}</dt><dd>${fmtMoney(i.qty * i.listPriceAtSale)}</dd></div>`).join('')}
+        ${DB.sale_items.filter(i => i.saleId === s.id).map(i => `<div><dt>${fmtNum(i.qty)} × ${esc(i.name)}${isBonus(i) ? ' <span class="badge ok">BONIFICADO</span>' : ''}</dt><dd>${isBonus(i) ? fmtMoney(0) : fmtMoney(i.qty * i.listPriceAtSale)}</dd></div>`).join('')}
       </dl>
+      ${ts.units && can('view_costs') ? `<dl class="summary no-print"><div><dt>Descuento al cliente (bonificación) · ${fmtNum(ts.units)} uds</dt><dd>${fmtMoney(ts.value)}</dd></div><div><dt>Trade spend (costo interno, no suma a la venta)</dt><dd class="neg">${fmtMoney(ts.cost)}</dd></div></dl>` : ''}
       <dl class="summary">
         ${Sales.totalRows(s)}
         <div><dt>Pagado</dt><dd>${fmtMoney(s.paidTotal)}</dd></div>
@@ -5037,6 +5113,21 @@ const Sales = {
     Sales.renderDetail();
     toast('Fecha de venta actualizada');
   },
+  // Fecha de entrega: usa la columna existente deliveredAt (vacío = sin entregar)
+  setDelivery(v) {
+    const old = DB.sales.find(x => x.id === Sales.id);
+    const nv = v && isYmd(v) ? v : '';
+    if (!old || nv === (ymd(old.deliveredAt) || '')) return Sales.renderDetail();
+    if (!commitState({
+      action: 'void_sale',
+      patch: () => { DB.sales = DB.sales.map(x => x.id === old.id ? { ...x, deliveredAt: nv, syncStatus: 'pending_sync' } : x); },
+      audit: [audit('sales', old.id, 'delivery_date', `Fecha de entrega ${old.deliveredAt ? fmtDate(old.deliveredAt) : 'sin fecha'} → ${nv ? fmtDate(nv) : 'sin fecha'}`)],
+      sync: [['save', 'sales', old.id]],
+      affected: ['sales', 'commissions', 'dashboard', 'mine']
+    })) return;
+    Sales.renderDetail();
+    toast('Fecha de entrega actualizada');
+  },
   setPayDate(id, v) {
     const p = DB.payments.find(x => x.id === id);
     if (!p || !isYmd(v) || v === p.paidAt) return Sales.renderDetail();
@@ -5080,15 +5171,20 @@ $('#posProducts').addEventListener('click', e => {
 $('#cart').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const line = Pos.cart.find(l => l.productId === b.closest('.line').dataset.id);
+  const line = Pos.cart[Number(b.closest('.line').dataset.i)];
   if (b.dataset.step) return Pos.step(line, Number(b.dataset.step));
+  if ('bonus' in b.dataset) {
+    if (Pos.other({ productId: line.productId }) + 1 > Pos.product(line.productId).stockUnits) return toast('No hay stock para bonificar', 'error');
+    Pos.cart.splice(Pos.cart.indexOf(line) + 1, 0, { productId: line.productId, qty: 1, promoOn: false, manualDiscType: 'bonus', manualDiscValue: '' });
+    return Pos.renderCart();
+  }
   Pos.cart = Pos.cart.filter(l => l !== line);
   Pos.renderCart();
 });
 $('#cart').addEventListener('input', e => {
   const { f } = e.target.dataset;
   if (!f) return;
-  const line = Pos.cart.find(l => l.productId === e.target.closest('.line').dataset.id);
+  const line = Pos.cart[Number(e.target.closest('.line').dataset.i)];
   line[f] = f === 'promoOn' ? e.target.checked : f === 'qty' ? Math.max(0, Math.floor(Number(e.target.value))) : e.target.value;
   if (f === 'manualDiscType') {
     line.manualDiscValue = '';
@@ -5175,6 +5271,7 @@ $('#saleDetail').addEventListener('click', e => {
 $('#saleDetail').addEventListener('submit', e => { if (e.target.id === 'saleNoteForm') Sales.addNote(e); });
 $('#saleDetail').addEventListener('change', e => {
   if (e.target.id === 'saleDateEdit') return Sales.setDate(e.target.value);
+  if (e.target.id === 'saleDeliveryEdit') return Sales.setDelivery(e.target.value);
   if (e.target.dataset.payDate) return Sales.setPayDate(e.target.dataset.payDate, e.target.value);
   if (e.target.id === 'saleStatus') Sales.patch({ status: e.target.value, deliveredAt: e.target.value === 'delivered' ? today() : '' }, 'Estado actualizado'); });
 
@@ -5464,7 +5561,13 @@ $('#voucherBody').addEventListener('click', e => {
 $('#settleForm').addEventListener('submit', Commissions.settle);
 
 /* ===== Tablero ===== */
-const itemMargin = i => round2((Number(i.lineTotal) || 0) - (Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0));
+// Bonificación: ítem regalado (manualDiscType 'bonus'); descuenta stock, cobra $0 y su costo es trade spend (gasto interno)
+const itemGross = i => (isBonus(i) ? 0 : round2((Number(i.qty) || 0) * (Number(i.listPriceAtSale) || 0)));
+const itemDisc = i => (isBonus(i) ? 0 : round2((Number(i.promoDiscAmount) || 0) + (Number(i.manualDiscAmount) || 0)));
+const itemTS = i => (isBonus(i) ? round2((Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0)) : 0);
+const itemBonusValue = i => (isBonus(i) ? round2((Number(i.qty) || 0) * (Number(i.listPriceAtSale) || 0)) : 0);
+const tradeSpendOf = items => items.reduce((t, i) => ({ units: t.units + (isBonus(i) ? Number(i.qty) || 0 : 0), value: round2(t.value + itemBonusValue(i)), cost: round2(t.cost + itemTS(i)) }), { units: 0, value: 0, cost: 0 });
+const itemMargin = i => (isBonus(i) ? 0 : round2((Number(i.lineTotal) || 0) - (Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0)));
 const saleNet = s => round2((Number(s.total) || 0) - (Number(s.deliveryFee) || 0));
 const niceMax = m => {
   if (m <= 0) return 1;
@@ -5598,7 +5701,7 @@ const Customers = {
     return DB.customers.filter(c => !raw || custScore(c, raw) !== null).map(c => {
       const sales = Customers.salesOf(c, rg);
       return { c, sales, orders: sales.length, total: round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0)), balance: round2(sales.reduce((t, s) => t + (Number(s.balanceDue) || 0), 0)), last: sales[0]?.date ?? '' };
-    }).filter(r => r.orders || q || $('#custPeriod').value === 'all').sort((a, b) => b.total - a.total || String(a.c.name).localeCompare(String(b.c.name), 'es'));
+    }).sort((a, b) => b.total - a.total || String(a.c.name).localeCompare(String(b.c.name), 'es'));
   },
   open() {
     Customers.sel = '';
@@ -5624,7 +5727,9 @@ const Customers = {
     const sales = Customers.salesOf(c, Customers.range());
     const tot = round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0));
     const units = sales.reduce((t, s) => t + DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0), 0);
-    $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small></div>
+    const ids = new Set(sales.filter(live).map(s => s.id));
+    const ts = tradeSpendOf(DB.sale_items.filter(i => ids.has(i.saleId)));
+    $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small>${ts.units && can('view_costs') ? `<br><small>Bonificado: ${fmtNum(ts.units)} uds · descuento al cliente (bonificación) ${fmtMoney(ts.value)} · trade spend ${fmtMoney(ts.cost)}</small>` : ''}</div>
       <div class="btn-row"><button type="button" class="btn primary" data-cust-pos>Usar en POS</button><button type="button" class="btn" data-cust-copy>Copiar</button><button type="button" class="btn" data-cust-export>Exportar</button></div></header>
       ${sales.length ? `<div class="table-wrap"><table class="table compact report-table"><thead><tr><th>Folio</th><th>Fecha</th><th class="num">Uds</th><th class="num">Total</th><th class="num">Saldo</th><th>Estado</th></tr></thead><tbody>${sales.map(s => `<tr data-sale-open="${esc(s.id)}"><td>${esc(Sales.number(s))}</td><td>${fmtDate(s.date)}</td><td class="num">${fmtNum(DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0))}</td><td class="num">${fmtMoney(s.total)}</td><td class="num">${fmtMoney(s.balanceDue)}</td><td>${esc(STATUS[s.status] ?? s.status)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sync-note">Sin compras en este periodo.</p>'}`;
   },
@@ -5877,28 +5982,37 @@ const ByProduct = {
     const m = new Map();
     DB.sale_items.filter(i => ok.has(i.saleId)).forEach(i => {
       const p = Pos.product(i.productId);
-      const e = m.get(i.productId) ?? { sku: p?.sku ?? '', name: p?.name ?? i.name ?? '—', category: p?.category ?? 'General', units: 0, amount: 0, sales: new Set() };
+      const e = m.get(i.productId) ?? { sku: p?.sku ?? '', name: p?.name ?? i.name ?? '—', category: p?.category ?? 'General', units: 0, amount: 0, gross: 0, disc: 0, ts: 0, bonusUnits: 0, sales: new Set() };
       e.units += Number(i.qty) || 0;
       e.amount = round2(e.amount + (Number(i.lineTotal) || 0));
+      e.gross = round2(e.gross + itemGross(i));
+      e.disc = round2(e.disc + itemDisc(i));
+      e.ts = round2(e.ts + itemTS(i));
+      if (isBonus(i)) e.bonusUnits += Number(i.qty) || 0;
       e.sales.add(i.saleId);
       m.set(i.productId, e);
     });
     const total = round2([...m.values()].reduce((t, e) => t + e.amount, 0));
-    return { total, rows: [...m.values()].map(e => ({ ...e, orders: e.sales.size, avg: e.units ? round2(e.amount / e.units) : 0, share: total ? e.amount / total : 0 })).sort((a, b) => b.amount - a.amount || a.sku.localeCompare(b.sku, 'es', { numeric: true })) };
+    return { total, rows: [...m.values()].map(e => ({ ...e, orders: e.sales.size, avg: e.units - e.bonusUnits ? round2(e.amount / (e.units - e.bonusUnits)) : 0, ratio: e.gross ? e.disc / e.gross : 0, share: total ? e.amount / total : 0 })).sort((a, b) => b.amount - a.amount || a.sku.localeCompare(b.sku, 'es', { numeric: true })) };
   },
   render() {
     if (!$('#bpFrom').value) $('#bpFrom').value = $('#dashFrom').value || addDays(today(), -29);
     if (!$('#bpTo').value) $('#bpTo').value = $('#dashTo').value || today();
     const { rows, total } = ByProduct.rows();
     const units = rows.reduce((t, r) => t + r.units, 0);
-    $('#bpTable').innerHTML = rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Unidades</th><th class="num">Pedidos</th><th class="num">Monto</th><th class="num">Precio prom.</th><th class="num">Participación</th></tr></thead>
-      <tbody>${rows.map(r => `<tr><td>${esc(r.sku)}</td><td class="name">${esc(r.name)}</td><td class="num">${fmtNum(r.units)}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.amount)}</td><td class="num">${fmtMoney(r.avg)}</td><td class="num">${(r.share * 100).toFixed(1)}%</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(units)}</td><td class="num">${fmtNum(new Set(rows.flatMap(r => [...r.sales])).size)}</td><td class="num">${fmtMoney(total)}</td><td class="num">${fmtMoney(units ? total / units : 0)}</td><td class="num">100%</td></tr></tfoot>`
+    const ts = Dashboard.internal();
+    const sum = k => round2(rows.reduce((t, r) => t + r[k], 0));
+    const [gross, disc, tsc] = ['gross', 'disc', 'ts'].map(sum);
+    const paidUnits = units - rows.reduce((t, r) => t + r.bonusUnits, 0);
+    const pct = v => `${(v * 100).toFixed(1)}%`;
+    $('#bpTable').innerHTML = rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Unidades</th><th class="num">Pedidos</th><th class="num">Venta bruta</th><th class="num">Descuento</th><th class="num">Venta neta</th><th class="num">Desc./Bruta</th><th class="num">Precio prom.</th><th class="num">Participación</th>${ts ? '<th class="num">Trade spend</th>' : ''}</tr></thead>
+      <tbody>${rows.map(r => `<tr><td>${esc(r.sku)}</td><td class="name">${esc(r.name)}</td><td class="num">${fmtNum(r.units)}${r.bonusUnits ? `<small>${fmtNum(r.bonusUnits)} bonif.</small>` : ''}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.gross)}</td><td class="num">${r.disc ? `−${fmtMoney(r.disc)}` : fmtMoney(0)}</td><td class="num">${fmtMoney(r.amount)}</td><td class="num">${pct(r.ratio)}</td><td class="num">${fmtMoney(r.avg)}</td><td class="num">${pct(r.share)}</td>${ts ? `<td class="num${r.ts ? ' neg' : ''}">${fmtMoney(r.ts)}</td>` : ''}</tr>`).join('')}</tbody>
+      <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(units)}</td><td class="num">${fmtNum(new Set(rows.flatMap(r => [...r.sales])).size)}</td><td class="num">${fmtMoney(gross)}</td><td class="num">−${fmtMoney(disc)}</td><td class="num">${fmtMoney(total)}</td><td class="num">${pct(gross ? disc / gross : 0)}</td><td class="num">${fmtMoney(paidUnits ? total / paidUnits : 0)}</td><td class="num">100%</td>${ts ? `<td class="num">${fmtMoney(tsc)}</td>` : ''}</tr></tfoot>`
       : `<tbody><tr><td>${emptyState('Sin ventas', 'No hay ventas en ese rango.')}</td></tr></tbody>`;
   },
   export() {
     const { rows } = ByProduct.rows();
-    exportExcel(rows.map(r => ({ SKU: r.sku, Producto: r.name, Categoría: r.category, Unidades: r.units, Pedidos: r.orders, Monto: r.amount, 'Precio promedio': r.avg, 'Participación %': round2(r.share * 100) })), `ventas-por-producto-${$('#bpFrom').value}-a-${$('#bpTo').value}`, { title: 'Ventas por producto', subtitle: `${fmtDate($('#bpFrom').value)} – ${fmtDate($('#bpTo').value)}` });
+    exportExcel(rows.map(r => ({ SKU: r.sku, Producto: r.name, Categoría: r.category, Unidades: r.units, 'Uds bonificadas': r.bonusUnits, Pedidos: r.orders, 'Venta bruta': r.gross, Descuento: r.disc, 'Venta neta': r.amount, 'Desc./Bruta %': round2(r.ratio * 100), 'Precio promedio': r.avg, 'Participación %': round2(r.share * 100), ...(Dashboard.internal() && { 'Trade spend': r.ts }) })), `ventas-por-producto-${$('#bpFrom').value}-a-${$('#bpTo').value}`, { title: 'Ventas por producto', subtitle: `${fmtDate($('#bpFrom').value)} – ${fmtDate($('#bpTo').value)}` });
   }
 };
 const Dashboard = {
@@ -5929,6 +6043,7 @@ const Dashboard = {
     return {
       net: sum(d.sales, saleNet), count: d.sales.length,
       margin: sum(d.items, itemMargin),
+      ts: sum(d.items, itemTS), tsValue: sum(d.items, itemBonusValue), tsUnits: d.items.reduce((t, i) => t + (isBonus(i) ? Number(i.qty) || 0 : 0), 0),
       delivery: sum(d.sales, s => Number(s.deliveryFee) || 0), deliveries: d.sales.filter(s => s.deliveryFee > 0).length,
       balance: sum(d.sales, s => Number(s.balanceDue) || 0), owing: d.sales.filter(s => s.balanceDue > 0).length,
       comPending: sum(com.filter(s => !s.commissionSettled), s => s.commissionAmount), comPendingN: com.length - paid.length,
@@ -5960,7 +6075,8 @@ const Dashboard = {
     };
     const kpis = [
       ['Ventas netas', fmtMoney(m.net), n(m.count, 'factura', 'facturas'), 'net'],
-      internal && ['Margen bruto', fmtMoney(m.margin), m.net > 0 ? `${(m.margin / m.net * 100).toFixed(1)}% de ventas netas` : '—', 'margin'],
+      internal && ['Margen bruto', fmtMoney(m.margin), m.net > 0 ? `${(m.margin / m.net * 100).toFixed(1)}% de ventas netas · después de trade spend ${fmtMoney(m.margin - m.ts)}` : '—', 'margin'],
+      internal && ['Trade spend (bonificaciones)', fmtMoney(m.ts), `${fmtNum(m.tsUnits)} uds · descuento al cliente (bonificación) ${fmtMoney(m.tsValue)}`, 'ts'],
       ['Envíos cobrados', fmtMoney(m.delivery), n(m.deliveries, 'pedido con envío', 'pedidos con envío'), 'delivery'],
       ['Saldo por cobrar', fmtMoney(m.balance), n(m.owing, 'factura', 'facturas'), 'balance'],
       internal && ['Comisiones pendientes', fmtMoney(m.comPending), n(m.comPendingN, 'venta', 'ventas'), 'comPending'],
@@ -5977,6 +6093,23 @@ const Dashboard = {
     Dashboard.renderTop(d);
     Dashboard.renderMethods(d);
     Dashboard.renderCustomers(d);
+    Dashboard.renderTS(d);
+  },
+  // Desglose de trade spend (costo interno de bonificaciones) por producto y por cliente
+  renderTS(d) {
+    $('#tsCard').hidden = !Dashboard.internal();
+    if ($('#tsCard').hidden) return;
+    const bonus = d.items.filter(isBonus);
+    const sales = new Map(d.sales.map(s => [s.id, s]));
+    const group = key => Object.values(bonus.reduce((m, i) => {
+      const [k, label] = key(i);
+      const o = m[k] ??= { label, units: 0, value: 0, cost: 0 };
+      o.units += Number(i.qty) || 0; o.value = round2(o.value + itemBonusValue(i)); o.cost = round2(o.cost + itemTS(i));
+      return m;
+    }, {})).sort((a, b) => b.cost - a.cost);
+    const table = (title, col, rows) => `<h3>${title}</h3><table class="table compact"><thead><tr><th>${col}</th><th class="num">Uds</th><th class="num">Descuento al cliente (bonificación)</th><th class="num">Trade spend</th></tr></thead><tbody>${rows.map(o => `<tr><td>${esc(o.label)}</td><td class="num">${fmtNum(o.units)}</td><td class="num">${fmtMoney(o.value)}</td><td class="num neg">${fmtMoney(o.cost)}</td></tr>`).join('')}</tbody></table>`;
+    $('#tsBody').innerHTML = bonus.length ? `<div class="table-wrap">${table('Por producto', 'Producto', group(i => [i.productId, `${Pos.product(i.productId)?.sku ?? ''} ${i.name}`.trim()]))}</div><div class="table-wrap">${table('Por cliente', 'Cliente', group(i => { const s = sales.get(i.saleId); return [s?.customerId || s?.phone || '—', s?.customerName || 'Sin nombre']; }))}</div><p class="sync-note">Trade spend = unidades bonificadas × costo unitario al vender. Es gasto interno: no suma a la venta neta ni a los cobros.</p>`
+      : emptyState('Sin bonificaciones', 'No hay ítems bonificados en este periodo.');
   },
 
   buildDays({ from, to, sales, margin }) {
@@ -6090,14 +6223,23 @@ const Dashboard = {
     Dashboard.hbars($('#chartMethods'), rows, fmtMoney, emptyState('Sin cobros', 'Los abonos registrados aparecerán aquí.'));
   },
 
-  customers({ sales, margin }) {
+  customers({ sales, margin, items }) {
     const by = {};
+    const per = {};
+    items.forEach(i => { const o = per[i.saleId] ??= { gross: 0, disc: 0, ts: 0 }; o.gross += itemGross(i); o.disc += itemDisc(i); o.ts += itemTS(i); });
+    const all = round2(sales.reduce((t, s) => t + saleNet(s), 0));
     sales.forEach(s => {
-      const c = by[s.customerId || phoneKey(s.phone)] ??= { name: s.customerName, phone: s.phone, count: 0, net: 0, margin: 0, balance: 0 };
+      const c = by[s.customerId || phoneKey(s.phone)] ??= { name: s.customerName, phone: s.phone, count: 0, net: 0, margin: 0, balance: 0, gross: 0, disc: 0, ts: 0, ratio: 0, share: 0 };
+      const o = per[s.id] ?? { gross: 0, disc: 0, ts: 0 };
+      c.gross = round2(c.gross + o.gross);
+      c.disc = round2(c.disc + o.disc);
+      c.ts = round2(c.ts + o.ts);
       c.count++;
       c.net = round2(c.net + saleNet(s));
       c.margin = round2(c.margin + (margin[s.id] ?? 0));
       c.balance = round2(c.balance + (Number(s.balanceDue) || 0));
+      c.ratio = c.gross ? c.disc / c.gross : 0;
+      c.share = all ? c.net / all : 0;
     });
     const q = norm($('#customerSearch').value.trim());
     const qd = $('#customerSearch').value.replace(/\D/g, '');
@@ -6108,13 +6250,13 @@ const Dashboard = {
   },
   renderCustomers(d) {
     const list = Dashboard.customers(d);
-    const cols = [['name', 'Cliente'], ['phone', 'Teléfono'], ['count', 'Facturas', 1], ['net', 'Ventas netas', 1], Dashboard.internal() && ['margin', 'Margen', 1], ['balance', 'Saldo', 1]].filter(Boolean);
+    const cols = [['name', 'Cliente'], ['phone', 'Teléfono'], ['count', 'Facturas', 1], ['gross', 'Venta bruta', 1], ['disc', 'Descuento', 1], ['net', 'Venta neta', 1], ['ratio', 'Desc./Bruta', 1], ['share', 'Participación', 1], Dashboard.internal() && ['margin', 'Margen', 1], Dashboard.internal() && ['ts', 'Trade spend', 1], ['balance', 'Saldo', 1]].filter(Boolean);
     $('#customerCount').textContent = fmtNum(list.length);
     const { key, dir } = Dashboard.sort;
     $('#customerTable').innerHTML = !list.length ? emptyState('Sin clientes', 'No hay coincidencias con la búsqueda, el rango o el estado.')
       : `<table class="table compact">
         <thead><tr>${cols.map(([k, label, num]) => `<th class="${num ? 'num' : ''}" aria-sort="${k === key ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-sort="${k}" ${k === key ? `data-dir="${dir}"` : ''}>${label}</button></th>`).join('')}</tr></thead>
-        <tbody>${list.slice(0, 100).map(c => `<tr>${cols.map(([k, , num]) => `<td class="${num ? 'num' : ''} ${(k === 'balance' && c[k] > 0) || (k === 'margin' && c[k] < 0) ? 'neg' : ''}">${k === 'name' ? `<strong>${esc(c.name)}</strong>` : k === 'phone' ? esc(c.phone) : k === 'count' ? fmtNum(c.count) : fmtMoney(c[k])}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${list.slice(0, 100).map(c => `<tr>${cols.map(([k, , num]) => `<td class="${num ? 'num' : ''} ${(k === 'balance' && c[k] > 0) || (k === 'margin' && c[k] < 0) ? 'neg' : ''}">${k === 'name' ? `<strong>${esc(c.name)}</strong>` : k === 'phone' ? esc(c.phone) : k === 'count' ? fmtNum(c.count) : ['ratio', 'share'].includes(k) ? `${(c[k] * 100).toFixed(1)}%` : fmtMoney(c[k])}</td>`).join('')}</tr>`).join('')}</tbody>
       </table>`;
   },
 
@@ -6140,6 +6282,9 @@ const Dashboard = {
 $('#dashFrom').value = addDays(today(), -29);
 ['#bpFrom', '#bpTo'].forEach(id => $(id).addEventListener('change', ByProduct.render));
 $('#bpExport').addEventListener('click', ByProduct.export);
+['#pfFrom', '#pfTo', '#pfSupplier'].forEach(k => $(k).addEventListener('change', () => Catalog.renderPurchases()));
+$('#pfQ').addEventListener('input', () => Catalog.renderPurchases());
+document.addEventListener('click', e => { const by = e.target.closest('[data-pf-csv]')?.dataset.pfCsv; if (by) Catalog.purchaseCsv(by); });
 ['#productForm', '#purchaseForm'].forEach(id => $(id)?.addEventListener('change', e => { if (e.target.tagName === 'SELECT' && e.target.form.elements[`${e.target.name}New`]) PickNew.toggle(e.target); }));
 $('#dashTo').value = today();
 ['#dashFrom', '#dashTo', '#dashStatus', '#dashMode'].forEach(k => $(k).addEventListener('change', Dashboard.render));
