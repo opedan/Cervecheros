@@ -5567,6 +5567,8 @@ const itemDisc = i => (isBonus(i) ? 0 : round2((Number(i.promoDiscAmount) || 0) 
 const itemTS = i => (isBonus(i) ? round2((Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0)) : 0);
 const itemBonusValue = i => (isBonus(i) ? round2((Number(i.qty) || 0) * (Number(i.listPriceAtSale) || 0)) : 0);
 const tradeSpendOf = items => items.reduce((t, i) => ({ units: t.units + (isBonus(i) ? Number(i.qty) || 0 : 0), value: round2(t.value + itemBonusValue(i)), cost: round2(t.cost + itemTS(i)) }), { units: 0, value: 0, cost: 0 });
+// Trade spend total = descuento + costo de bonificaciones; ratio sobre venta bruta
+const tsRatio = (gross, disc, bonis) => (gross > 0 ? (disc + bonis) / gross : 0);
 const itemMargin = i => (isBonus(i) ? 0 : round2((Number(i.lineTotal) || 0) - (Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0)));
 const saleNet = s => round2((Number(s.total) || 0) - (Number(s.deliveryFee) || 0));
 const niceMax = m => {
@@ -5728,8 +5730,10 @@ const Customers = {
     const tot = round2(sales.reduce((t, s) => t + (Number(s.total) || 0), 0));
     const units = sales.reduce((t, s) => t + DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0), 0);
     const ids = new Set(sales.filter(live).map(s => s.id));
-    const ts = tradeSpendOf(DB.sale_items.filter(i => ids.has(i.saleId)));
-    $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small>${ts.units && can('view_costs') ? `<br><small>Bonificado: ${fmtNum(ts.units)} uds · descuento al cliente (bonificación) ${fmtMoney(ts.value)} · trade spend ${fmtMoney(ts.cost)}</small>` : ''}</div>
+    const its = DB.sale_items.filter(i => ids.has(i.saleId));
+    const ts = tradeSpendOf(its);
+    const [cg, cd] = [its.reduce((t, i) => t + itemGross(i), 0), its.reduce((t, i) => t + itemDisc(i), 0)];
+    $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small>${(ts.units || cd) && can('view_costs') ? `<br><small>Venta bruta ${fmtMoney(cg)} · descuento ${fmtMoney(cd)} + bonis costo ${fmtMoney(ts.cost)}${ts.units ? ` (${fmtNum(ts.units)} uds bonificadas)` : ''} = trade spend ${fmtMoney(cd + ts.cost)} · ${(tsRatio(cg, cd, ts.cost) * 100).toFixed(1)}% de venta bruta</small>` : ''}</div>
       <div class="btn-row"><button type="button" class="btn primary" data-cust-pos>Usar en POS</button><button type="button" class="btn" data-cust-copy>Copiar</button><button type="button" class="btn" data-cust-export>Exportar</button></div></header>
       ${sales.length ? `<div class="table-wrap"><table class="table compact report-table"><thead><tr><th>Folio</th><th>Fecha</th><th class="num">Uds</th><th class="num">Total</th><th class="num">Saldo</th><th>Estado</th></tr></thead><tbody>${sales.map(s => `<tr data-sale-open="${esc(s.id)}"><td>${esc(Sales.number(s))}</td><td>${fmtDate(s.date)}</td><td class="num">${fmtNum(DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0))}</td><td class="num">${fmtMoney(s.total)}</td><td class="num">${fmtMoney(s.balanceDue)}</td><td>${esc(STATUS[s.status] ?? s.status)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sync-note">Sin compras en este periodo.</p>'}`;
   },
@@ -5993,7 +5997,7 @@ const ByProduct = {
       m.set(i.productId, e);
     });
     const total = round2([...m.values()].reduce((t, e) => t + e.amount, 0));
-    return { total, rows: [...m.values()].map(e => ({ ...e, orders: e.sales.size, avg: e.units - e.bonusUnits ? round2(e.amount / (e.units - e.bonusUnits)) : 0, ratio: e.gross ? e.disc / e.gross : 0, share: total ? e.amount / total : 0 })).sort((a, b) => b.amount - a.amount || a.sku.localeCompare(b.sku, 'es', { numeric: true })) };
+    return { total, rows: [...m.values()].map(e => ({ ...e, orders: e.sales.size, avg: e.units - e.bonusUnits ? round2(e.amount / (e.units - e.bonusUnits)) : 0, ratio: e.gross ? e.disc / e.gross : 0, tsTotal: round2(e.disc + e.ts), tsRatio: tsRatio(e.gross, e.disc, e.ts), share: total ? e.amount / total : 0 })).sort((a, b) => b.amount - a.amount || a.sku.localeCompare(b.sku, 'es', { numeric: true })) };
   },
   render() {
     if (!$('#bpFrom').value) $('#bpFrom').value = $('#dashFrom').value || addDays(today(), -29);
@@ -6005,14 +6009,15 @@ const ByProduct = {
     const [gross, disc, tsc] = ['gross', 'disc', 'ts'].map(sum);
     const paidUnits = units - rows.reduce((t, r) => t + r.bonusUnits, 0);
     const pct = v => `${(v * 100).toFixed(1)}%`;
-    $('#bpTable').innerHTML = rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Unidades</th><th class="num">Pedidos</th><th class="num">Venta bruta</th><th class="num">Descuento</th><th class="num">Venta neta</th><th class="num">Desc./Bruta</th><th class="num">Precio prom.</th><th class="num">Participación</th>${ts ? '<th class="num">Trade spend</th>' : ''}</tr></thead>
-      <tbody>${rows.map(r => `<tr><td>${esc(r.sku)}</td><td class="name">${esc(r.name)}</td><td class="num">${fmtNum(r.units)}${r.bonusUnits ? `<small>${fmtNum(r.bonusUnits)} bonif.</small>` : ''}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.gross)}</td><td class="num">${r.disc ? `−${fmtMoney(r.disc)}` : fmtMoney(0)}</td><td class="num">${fmtMoney(r.amount)}</td><td class="num">${pct(r.ratio)}</td><td class="num">${fmtMoney(r.avg)}</td><td class="num">${pct(r.share)}</td>${ts ? `<td class="num${r.ts ? ' neg' : ''}">${fmtMoney(r.ts)}</td>` : ''}</tr>`).join('')}</tbody>
-      <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(units)}</td><td class="num">${fmtNum(new Set(rows.flatMap(r => [...r.sales])).size)}</td><td class="num">${fmtMoney(gross)}</td><td class="num">−${fmtMoney(disc)}</td><td class="num">${fmtMoney(total)}</td><td class="num">${pct(gross ? disc / gross : 0)}</td><td class="num">${fmtMoney(paidUnits ? total / paidUnits : 0)}</td><td class="num">100%</td>${ts ? `<td class="num">${fmtMoney(tsc)}</td>` : ''}</tr></tfoot>`
+    // Vista interna: Descuento + Bonis costo = Trade spend total; vista tercero: solo descuento (sin costos)
+    $('#bpTable').innerHTML = rows.length ? `<thead><tr><th>SKU</th><th>Producto</th><th class="num">Unidades</th><th class="num">Pedidos</th><th class="num">Venta bruta</th><th class="num">Descuento</th>${ts ? '<th class="num">Bonis costo</th><th class="num">Trade spend total</th><th class="num">TS / Bruta</th>' : '<th class="num">Desc./Bruta</th>'}<th class="num">Venta neta</th><th class="num">Precio prom.</th><th class="num">Participación</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td>${esc(r.sku)}</td><td class="name">${esc(r.name)}</td><td class="num">${fmtNum(r.units)}${r.bonusUnits ? `<small>${fmtNum(r.bonusUnits)} bonif.</small>` : ''}</td><td class="num">${fmtNum(r.orders)}</td><td class="num">${fmtMoney(r.gross)}</td><td class="num">${r.disc ? `−${fmtMoney(r.disc)}` : fmtMoney(0)}</td>${ts ? `<td class="num">${fmtMoney(r.ts)}</td><td class="num${r.tsTotal ? ' neg' : ''}">${fmtMoney(r.tsTotal)}</td><td class="num">${pct(r.tsRatio)}</td>` : `<td class="num">${pct(r.ratio)}</td>`}<td class="num">${fmtMoney(r.amount)}</td><td class="num">${fmtMoney(r.avg)}</td><td class="num">${pct(r.share)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td></td><td>Total</td><td class="num">${fmtNum(units)}</td><td class="num">${fmtNum(new Set(rows.flatMap(r => [...r.sales])).size)}</td><td class="num">${fmtMoney(gross)}</td><td class="num">−${fmtMoney(disc)}</td>${ts ? `<td class="num">${fmtMoney(tsc)}</td><td class="num">${fmtMoney(disc + tsc)}</td><td class="num">${pct(tsRatio(gross, disc, tsc))}</td>` : `<td class="num">${pct(gross ? disc / gross : 0)}</td>`}<td class="num">${fmtMoney(total)}</td><td class="num">${fmtMoney(paidUnits ? total / paidUnits : 0)}</td><td class="num">100%</td></tr></tfoot>`
       : `<tbody><tr><td>${emptyState('Sin ventas', 'No hay ventas en ese rango.')}</td></tr></tbody>`;
   },
   export() {
     const { rows } = ByProduct.rows();
-    exportExcel(rows.map(r => ({ SKU: r.sku, Producto: r.name, Categoría: r.category, Unidades: r.units, 'Uds bonificadas': r.bonusUnits, Pedidos: r.orders, 'Venta bruta': r.gross, Descuento: r.disc, 'Venta neta': r.amount, 'Desc./Bruta %': round2(r.ratio * 100), 'Precio promedio': r.avg, 'Participación %': round2(r.share * 100), ...(Dashboard.internal() && { 'Trade spend': r.ts }) })), `ventas-por-producto-${$('#bpFrom').value}-a-${$('#bpTo').value}`, { title: 'Ventas por producto', subtitle: `${fmtDate($('#bpFrom').value)} – ${fmtDate($('#bpTo').value)}` });
+    exportExcel(rows.map(r => ({ SKU: r.sku, Producto: r.name, Categoría: r.category, Unidades: r.units, 'Uds bonificadas': r.bonusUnits, Pedidos: r.orders, 'Venta bruta': r.gross, Descuento: r.disc, ...(Dashboard.internal() ? { 'Bonis costo': r.ts, 'Trade spend total': r.tsTotal, 'TS / Bruta %': round2(r.tsRatio * 100) } : { 'Desc./Bruta %': round2(r.ratio * 100) }), 'Venta neta': r.amount, 'Precio promedio': r.avg, 'Participación %': round2(r.share * 100) })), `ventas-por-producto-${$('#bpFrom').value}-a-${$('#bpTo').value}`, { title: 'Ventas por producto', subtitle: `${fmtDate($('#bpFrom').value)} – ${fmtDate($('#bpTo').value)}` });
   }
 };
 const Dashboard = {
@@ -6043,11 +6048,13 @@ const Dashboard = {
     return {
       net: sum(d.sales, saleNet), count: d.sales.length,
       margin: sum(d.items, itemMargin),
+      gross: sum(d.items, itemGross), disc: sum(d.items, itemDisc),
       ts: sum(d.items, itemTS), tsValue: sum(d.items, itemBonusValue), tsUnits: d.items.reduce((t, i) => t + (isBonus(i) ? Number(i.qty) || 0 : 0), 0),
       delivery: sum(d.sales, s => Number(s.deliveryFee) || 0), deliveries: d.sales.filter(s => s.deliveryFee > 0).length,
       balance: sum(d.sales, s => Number(s.balanceDue) || 0), owing: d.sales.filter(s => s.balanceDue > 0).length,
       comPending: sum(com.filter(s => !s.commissionSettled), s => s.commissionAmount), comPendingN: com.length - paid.length,
-      comPaid: sum(paid, s => s.commissionAmount), comPaidN: paid.length
+      comPaid: sum(paid, s => s.commissionAmount), comPaidN: paid.length,
+      get tsTotal() { return round2(this.disc + this.ts); }
     };
   },
 
@@ -6076,7 +6083,7 @@ const Dashboard = {
     const kpis = [
       ['Ventas netas', fmtMoney(m.net), n(m.count, 'factura', 'facturas'), 'net'],
       internal && ['Margen bruto', fmtMoney(m.margin), m.net > 0 ? `${(m.margin / m.net * 100).toFixed(1)}% de ventas netas · después de trade spend ${fmtMoney(m.margin - m.ts)}` : '—', 'margin'],
-      internal && ['Trade spend (bonificaciones)', fmtMoney(m.ts), `${fmtNum(m.tsUnits)} uds · descuento al cliente (bonificación) ${fmtMoney(m.tsValue)}`, 'ts'],
+      internal && ['Trade spend total', fmtMoney(m.disc + m.ts), `Descuento ${fmtMoney(m.disc)} + bonis costo ${fmtMoney(m.ts)} (${fmtNum(m.tsUnits)} uds) · ${(tsRatio(m.gross, m.disc, m.ts) * 100).toFixed(1)}% de venta bruta ${fmtMoney(m.gross)}`, 'tsTotal'],
       ['Envíos cobrados', fmtMoney(m.delivery), n(m.deliveries, 'pedido con envío', 'pedidos con envío'), 'delivery'],
       ['Saldo por cobrar', fmtMoney(m.balance), n(m.owing, 'factura', 'facturas'), 'balance'],
       internal && ['Comisiones pendientes', fmtMoney(m.comPending), n(m.comPendingN, 'venta', 'ventas'), 'comPending'],
@@ -6239,6 +6246,8 @@ const Dashboard = {
       c.margin = round2(c.margin + (margin[s.id] ?? 0));
       c.balance = round2(c.balance + (Number(s.balanceDue) || 0));
       c.ratio = c.gross ? c.disc / c.gross : 0;
+      c.tsTotal = round2(c.disc + c.ts);
+      c.tsRatio = tsRatio(c.gross, c.disc, c.ts);
       c.share = all ? c.net / all : 0;
     });
     const q = norm($('#customerSearch').value.trim());
@@ -6250,13 +6259,13 @@ const Dashboard = {
   },
   renderCustomers(d) {
     const list = Dashboard.customers(d);
-    const cols = [['name', 'Cliente'], ['phone', 'Teléfono'], ['count', 'Facturas', 1], ['gross', 'Venta bruta', 1], ['disc', 'Descuento', 1], ['net', 'Venta neta', 1], ['ratio', 'Desc./Bruta', 1], ['share', 'Participación', 1], Dashboard.internal() && ['margin', 'Margen', 1], Dashboard.internal() && ['ts', 'Trade spend', 1], ['balance', 'Saldo', 1]].filter(Boolean);
+    const cols = [['name', 'Cliente'], ['phone', 'Teléfono'], ['count', 'Facturas', 1], ['gross', 'Venta bruta', 1], ['disc', 'Descuento', 1], ['net', 'Venta neta', 1], ...(Dashboard.internal() ? [['ts', 'Bonis costo', 1], ['tsTotal', 'Trade spend total', 1], ['tsRatio', 'TS / Bruta', 1]] : [['ratio', 'Desc./Bruta', 1]]), ['share', 'Participación', 1], Dashboard.internal() && ['margin', 'Margen', 1], ['balance', 'Saldo', 1]].filter(Boolean);
     $('#customerCount').textContent = fmtNum(list.length);
     const { key, dir } = Dashboard.sort;
     $('#customerTable').innerHTML = !list.length ? emptyState('Sin clientes', 'No hay coincidencias con la búsqueda, el rango o el estado.')
       : `<table class="table compact">
         <thead><tr>${cols.map(([k, label, num]) => `<th class="${num ? 'num' : ''}" aria-sort="${k === key ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-sort="${k}" ${k === key ? `data-dir="${dir}"` : ''}>${label}</button></th>`).join('')}</tr></thead>
-        <tbody>${list.slice(0, 100).map(c => `<tr>${cols.map(([k, , num]) => `<td class="${num ? 'num' : ''} ${(k === 'balance' && c[k] > 0) || (k === 'margin' && c[k] < 0) ? 'neg' : ''}">${k === 'name' ? `<strong>${esc(c.name)}</strong>` : k === 'phone' ? esc(c.phone) : k === 'count' ? fmtNum(c.count) : ['ratio', 'share'].includes(k) ? `${(c[k] * 100).toFixed(1)}%` : fmtMoney(c[k])}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${list.slice(0, 100).map(c => `<tr>${cols.map(([k, , num]) => `<td class="${num ? 'num' : ''} ${(k === 'balance' && c[k] > 0) || (k === 'margin' && c[k] < 0) ? 'neg' : ''}">${k === 'name' ? `<strong>${esc(c.name)}</strong>` : k === 'phone' ? esc(c.phone) : k === 'count' ? fmtNum(c.count) : ['ratio', 'share', 'tsRatio'].includes(k) ? `${(c[k] * 100).toFixed(1)}%` : fmtMoney(c[k])}</td>`).join('')}</tr>`).join('')}</tbody>
       </table>`;
   },
 
