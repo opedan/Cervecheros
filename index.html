@@ -225,6 +225,29 @@ dialog.modal.drawer[open]{display:flex}
 #checkoutItems dt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #saleForm .foot-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #saleForm .foot-btns .btn{min-height:48px;white-space:normal;line-height:1.15}
+/* ===== Drawer unificado (mismo estilo que el detalle de Factura) ===== */
+dialog.modal#checkoutModal,dialog.modal#resFormModal,dialog.modal#purchaseModal,dialog.modal#productModal,dialog.modal#newCustModal,dialog.modal#acctModal,dialog.modal#adjustModal,dialog.modal#promoModal,dialog.modal#loanModal,dialog.modal#loanPayModal,dialog.modal#editCustModal{margin:0 0 0 auto;inset:0 0 0 auto;width:min(540px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;overflow:hidden;display:none;flex-direction:column;background:var(--surface,#fff);font-variant-numeric:tabular-nums}
+dialog.modal#checkoutModal[open],dialog.modal#resFormModal[open],dialog.modal#purchaseModal[open],dialog.modal#productModal[open],dialog.modal#newCustModal[open],dialog.modal#acctModal[open],dialog.modal#adjustModal[open],dialog.modal#promoModal[open],dialog.modal#loanModal[open],dialog.modal#loanPayModal[open],dialog.modal#editCustModal[open]{display:flex;flex-direction:column;margin:0 0 0 auto;width:min(540px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;overflow:hidden;animation:drawerIn .2s ease-out}
+dialog.modal#checkoutModal::backdrop,dialog.modal#resFormModal::backdrop,dialog.modal#purchaseModal::backdrop,dialog.modal#productModal::backdrop,dialog.modal#newCustModal::backdrop,dialog.modal#acctModal::backdrop,dialog.modal#adjustModal::backdrop,dialog.modal#promoModal::backdrop,dialog.modal#loanModal::backdrop,dialog.modal#loanPayModal::backdrop,dialog.modal#editCustModal::backdrop{background:rgb(0 0 0 / .4)}
+dialog.modal#checkoutModal>.modal-head,dialog.modal#resFormModal>.modal-head,dialog.modal#purchaseModal>.modal-head,dialog.modal#productModal>.modal-head,dialog.modal#newCustModal>.modal-head,dialog.modal#acctModal>.modal-head,dialog.modal#adjustModal>.modal-head,dialog.modal#promoModal>.modal-head,dialog.modal#loanModal>.modal-head,dialog.modal#loanPayModal>.modal-head,dialog.modal#editCustModal>.modal-head{position:static;flex:none;padding:12px 16px;border-bottom:1px solid var(--line)}
+dialog.modal#checkoutModal>.modal-body,dialog.modal#resFormModal>.modal-body,dialog.modal#purchaseModal>.modal-body,dialog.modal#productModal>.modal-body,dialog.modal#newCustModal>.modal-body,dialog.modal#acctModal>.modal-body,dialog.modal#adjustModal>.modal-body,dialog.modal#promoModal>.modal-body,dialog.modal#loanModal>.modal-body,dialog.modal#loanPayModal>.modal-body,dialog.modal#editCustModal>.modal-body,dialog.modal#checkoutModal>form.modal-body,dialog.modal#resFormModal>form.modal-body,dialog.modal#purchaseModal>form.modal-body,dialog.modal#productModal>form.modal-body,dialog.modal#newCustModal>form.modal-body,dialog.modal#acctModal>form.modal-body,dialog.modal#adjustModal>form.modal-body,dialog.modal#promoModal>form.modal-body,dialog.modal#loanModal>form.modal-body,dialog.modal#loanPayModal>form.modal-body,dialog.modal#editCustModal>form.modal-body,dialog.modal#checkoutModal>form>.modal-body,dialog.modal#resFormModal>form>.modal-body,dialog.modal#purchaseModal>form>.modal-body,dialog.modal#productModal>form>.modal-body,dialog.modal#newCustModal>form>.modal-body,dialog.modal#acctModal>form>.modal-body,dialog.modal#adjustModal>form>.modal-body,dialog.modal#promoModal>form>.modal-body,dialog.modal#loanModal>form>.modal-body,dialog.modal#loanPayModal>form>.modal-body,dialog.modal#editCustModal>form>.modal-body,dialog.modal#checkoutModal .sheet-body,dialog.modal#resFormModal .sheet-body,dialog.modal#purchaseModal .sheet-body,dialog.modal#productModal .sheet-body,dialog.modal#newCustModal .sheet-body,dialog.modal#acctModal .sheet-body,dialog.modal#adjustModal .sheet-body,dialog.modal#promoModal .sheet-body,dialog.modal#loanModal .sheet-body,dialog.modal#loanPayModal .sheet-body,dialog.modal#editCustModal .sheet-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px 16px;display:grid;gap:12px;align-content:start}
+dialog.modal#checkoutModal>form:not(.modal-body),dialog.modal#resFormModal>form:not(.modal-body),dialog.modal#purchaseModal>form:not(.modal-body),dialog.modal#productModal>form:not(.modal-body),dialog.modal#newCustModal>form:not(.modal-body),dialog.modal#acctModal>form:not(.modal-body),dialog.modal#adjustModal>form:not(.modal-body),dialog.modal#promoModal>form:not(.modal-body),dialog.modal#loanModal>form:not(.modal-body),dialog.modal#loanPayModal>form:not(.modal-body),dialog.modal#editCustModal>form:not(.modal-body){display:flex;flex-direction:column;flex:1;min-height:0}
+dialog.modal#checkoutModal>.modal-foot,dialog.modal#resFormModal>.modal-foot,dialog.modal#purchaseModal>.modal-foot,dialog.modal#productModal>.modal-foot,dialog.modal#newCustModal>.modal-foot,dialog.modal#acctModal>.modal-foot,dialog.modal#adjustModal>.modal-foot,dialog.modal#promoModal>.modal-foot,dialog.modal#loanModal>.modal-foot,dialog.modal#loanPayModal>.modal-foot,dialog.modal#editCustModal>.modal-foot,dialog.modal#checkoutModal .sheet-foot,dialog.modal#resFormModal .sheet-foot,dialog.modal#purchaseModal .sheet-foot,dialog.modal#productModal .sheet-foot,dialog.modal#newCustModal .sheet-foot,dialog.modal#acctModal .sheet-foot,dialog.modal#adjustModal .sheet-foot,dialog.modal#promoModal .sheet-foot,dialog.modal#loanModal .sheet-foot,dialog.modal#loanPayModal .sheet-foot,dialog.modal#editCustModal .sheet-foot{flex:none;border-top:1px solid var(--line);background:var(--surface,#fff);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+dialog.modal#checkoutModal form.modal-body>.pair:last-child,dialog.modal#resFormModal form.modal-body>.pair:last-child,dialog.modal#purchaseModal form.modal-body>.pair:last-child,dialog.modal#productModal form.modal-body>.pair:last-child,dialog.modal#newCustModal form.modal-body>.pair:last-child,dialog.modal#acctModal form.modal-body>.pair:last-child,dialog.modal#adjustModal form.modal-body>.pair:last-child,dialog.modal#promoModal form.modal-body>.pair:last-child,dialog.modal#loanModal form.modal-body>.pair:last-child,dialog.modal#loanPayModal form.modal-body>.pair:last-child,dialog.modal#editCustModal form.modal-body>.pair:last-child{position:sticky;bottom:-12px;margin:0 -16px -12px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--surface,#fff);border-top:1px solid var(--line);z-index:2}
+dialog.modal#checkoutModal .history,dialog.modal#resFormModal .history,dialog.modal#purchaseModal .history,dialog.modal#productModal .history,dialog.modal#newCustModal .history,dialog.modal#acctModal .history,dialog.modal#adjustModal .history,dialog.modal#promoModal .history,dialog.modal#loanModal .history,dialog.modal#loanPayModal .history,dialog.modal#editCustModal .history{border:1px solid var(--line);border-radius:12px}
+dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purchaseModal .btn,dialog.modal#productModal .btn,dialog.modal#newCustModal .btn,dialog.modal#acctModal .btn,dialog.modal#adjustModal .btn,dialog.modal#promoModal .btn,dialog.modal#loanModal .btn,dialog.modal#loanPayModal .btn,dialog.modal#editCustModal .btn{min-height:44px}
+#ckDiscN:empty{display:none}
+@keyframes drawerIn{from{transform:translateX(24px);opacity:.6}to{transform:none;opacity:1}}
+#saleForm .sheet-body{padding:12px 16px;gap:12px}
+#saleForm .foot-btns{grid-template-columns:1fr 1fr;gap:10px}
+#saleForm .foot-btns .btn{min-height:48px;padding:8px 10px;overflow:visible}
+#sendAccount{width:100%;min-height:44px;white-space:normal;height:auto}
+.ship-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.ship-fee{min-height:44px;display:flex;flex-direction:column;justify-content:center;padding:0 12px;border:1px solid var(--line);border-radius:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ship-fee small{color:var(--muted);font-size:.72rem}
+.ship-fee b{font-size:1rem}
+.ship-custom>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;font-size:.9rem}
+@media(max-width:639px){.hide-sm{display:none}}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -771,11 +794,17 @@ tr.void td:not(:last-child){text-decoration:line-through}
           </div>
         </div>
         <div class="card-body pos-ship">
-            <label class="field">Envío<select form="saleForm" name="deliveryMethodId"></select></label>
-          <div class="fee-row" id="feeOverrideWrap">
-            <label class="field">Tarifa de envío<input form="saleForm" type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
-            <button type="button" class="btn" id="saveFee">Guardar como tarifa</button>
+          <div class="ship-row">
+            <label class="field">Envío / Tarifa<select form="saleForm" name="deliveryMethodId"></select></label>
+            <div class="ship-fee" id="shipFee" aria-live="polite"><small>Tarifa</small><b>$0.00</b></div>
           </div>
+          <details class="ship-custom" id="feeOverrideWrap">
+            <summary>Personalizar tarifa</summary>
+            <div class="fee-row">
+              <label class="field">Tarifa de este pedido<input form="saleForm" type="number" name="deliveryFeeOverride" min="0" max="999.99" step="0.01" inputmode="decimal"></label>
+              <button type="button" class="btn" id="saveFee">Guardar como tarifa</button>
+            </div>
+          </details>
           <p class="sync-note" id="feeInfo" hidden></p>
         </div>
     </section>
@@ -1257,8 +1286,8 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div class="sheet-foot">
       <dl class="summary" id="checkoutTotals"></dl>
       <div class="foot-btns">
-        <button type="button" class="btn" id="savePrecuenta">Guardar Precuenta</button>
-        <button class="btn primary" id="saleSubmit">Registrar Pago / Facturar</button>
+        <button type="button" class="btn" id="savePrecuenta"><span class="hide-sm">Guardar </span>Precuenta</button>
+        <button class="btn primary" id="saleSubmit"><span class="hide-sm">Registrar Pago / </span>Facturar</button>
       </div>
     </div>
   </form>
@@ -4074,7 +4103,8 @@ const Pos = {
     $('#checkoutBtn').disabled = !Pos.cart.length;
     $('#checkoutBtn').textContent = Pos.cart.length ? `Cobrar ${fmtMoney(t.total)}` : 'Cobrar';
     if ($('#checkoutModal').open) Pos.who();
-    $('#saleSubmit').textContent = `Registrar Pago / Facturar ${fmtMoney(t.total)}`;
+    $('#saleSubmit').innerHTML = `<span class="hide-sm">Registrar Pago / </span>Facturar ${fmtMoney(t.total)}`;
+    Pos.shipFee();
     if ($('#checkoutModal').open) {
       const pl = Pos.lines();
       $('#checkoutItems').innerHTML = Pos.cart.map((l, i) => `<div><dt>${fmtNum(l.qty)} × ${esc(pl[i].product.name)}${pl[i].bonus ? ' · BONIFICADO' : ''}</dt><dd>${fmtMoney(pl[i].net)}</dd></div>`).join('');
@@ -4115,6 +4145,17 @@ const Pos = {
     $('#feeInfo').textContent = m ? `Tarifa de ${m.name}: ${fmtMoney(m.fee)}` : 'Sin método de envío activo';
     f.deliveryFeeOverride.placeholder = (m?.fee ?? 0).toFixed(2);
     $('#saveFee').disabled = !m;
+    Pos.shipFee();
+  },
+  // Una sola tarifa visible: la del método o la personalizada (sincroniza select ↔ input)
+  shipFee() {
+    const f = $('#saleForm').elements;
+    const m = Delivery.get(f.deliveryMethodId.value);
+    const ov = f.deliveryFeeOverride.value.trim();
+    const custom = can('manage_delivery') && ov !== '' && Number(ov) >= 0;
+    const fee = custom ? round2(Number(ov)) : round2(m?.fee ?? 0);
+    $('#shipFee').innerHTML = `<small>${custom && fee !== round2(m?.fee ?? 0) ? 'Personalizada' : 'Tarifa'}</small><b>${fmtMoney(fee)}</b>`;
+    if (custom) $('#feeOverrideWrap').open = true;
   },
   saveFee() {
     const f = $('#saleForm').elements;
@@ -4335,6 +4376,7 @@ const Pos = {
   syncQuick() {
     Pos.syncCash();
     const f = $('#saleForm').elements;
+    $('#sendAccount').hidden = !/transfer/i.test(norm(f.payMethod.value));
     const total = Pos.toCollect();
     const amount = Number(f.payAmount.value) || 0;
     const exact = Math.abs(amount - total) < .005;
