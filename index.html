@@ -207,7 +207,17 @@ dialog.modal.drawer[open]{display:flex}
 .pk-list label span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pk-list small{color:var(--muted);white-space:nowrap}
 .pk-acts{display:flex;gap:8px;flex-wrap:wrap}
-.pk-rows td.trunc{min-width:6.5rem;max-width:9rem;white-space:normal}
+.pk-rows{table-layout:fixed;width:100%;min-width:0;border-collapse:collapse}
+.pk-line{border-bottom:1px solid var(--line)}
+.pk-line td{padding:10px 0!important}
+.pk-head{display:flex;align-items:center;gap:6px}
+.pk-head b{flex:1;min-width:0;font-size:.95rem}
+.pk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px}
+.pk-grid .field{font-size:.8rem}
+.pk-rows .pk-grid input,.pk-rows .pk-grid select{width:100%;min-height:44px;font-size:16px;text-align:left}
+.pk-out{margin:6px 0 0;font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.pk-out b{color:var(--ink)}
+@media(min-width:640px){.pk-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .pk-rows [data-k=unitCost]{width:4.8rem}
 .pk-rows input{width:3.6rem;min-height:36px;padding:4px 6px;font-size:16px;text-align:right}
 .pk-rows .x{min-height:36px;min-width:36px}
@@ -1604,7 +1614,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="pk-list" id="pkList"></div>
       <div class="pk-acts"><button type="button" class="btn sm" id="pkAll">Seleccionar visibles</button><button type="button" class="btn sm primary" id="pkAdd">Agregar seleccionados (0)</button></div>
     </details>
-    <div class="table-wrap"><table class="table compact dash-tbl pk-rows" id="pkRows"></table></div>
+    <div class="pk-wrap"><table class="pk-rows" id="pkRows"></table></div>
     <div class="pair">
       <label class="field">Fecha<input type="date" name="date" required></label>
     </div>
@@ -3564,17 +3574,21 @@ const Catalog = {
       const lb = Catalog.lastBuy(id);
       const upp = Number(lb?.unitsPerPack) || 1;
       const lastCost = lb ? (Number(lb.packTotalCost) || 0) / ((Number(lb.packQty) || 1) * upp) : Number(p.avgCostUnit) || 0;
-      Catalog.pk.rows.push({ productId: id, packs: 1, upp, unitCost: round2(lastCost * 10000) / 10000 });
+      const unitCost = round2(lastCost * 10000) / 10000;
+      Catalog.pk.rows.push({ productId: id, packs: 1, upp, unitCost, packCost: round2(unitCost * upp) });
     });
     Catalog.pk.sel = new Set();
     Catalog.pkList();
     Catalog.previewPurchase();
   },
+  // Presentaciones: factores de compras previas del SKU + estándar; «Otro» permite factor manual
+  packs: id => [...new Set([1, 6, 12, 24, ...DB.purchases.filter(c => c.productId === id && !c.voided).map(c => Number(c.unitsPerPack) || 0)])].filter(n => n >= 1).sort((a, b) => a - b),
+  packLabel: n => (n === 1 ? 'Unidad (x1)' : `Empaque x${n}`),
   calcPurchase() {
     const lines = Catalog.pk.rows.map(x => {
       const product = DB.products.find(p => p.id === x.productId);
       const units = (Number(x.packs) || 0) * (Number(x.upp) || 0);
-      const total = round2(units * (Number(x.unitCost) || 0));
+      const total = round2((Number(x.packs) || 0) * (Number(x.packCost) || 0));
       return { ...x, product, units, total };
     });
     return { lines, skus: lines.length, units: lines.reduce((t, l) => t + l.units, 0), total: round2(lines.reduce((t, l) => t + l.total, 0)) };
@@ -3582,18 +3596,25 @@ const Catalog = {
   previewPurchase() {
     const c = Catalog.calcPurchase();
     $('#pkN').textContent = c.skus;
-    $('#pkRows').innerHTML = c.skus ? `<thead><tr><th>Producto</th><th class="num">Packs</th><th class="num">Uds/pack</th><th class="num">Costo/ud</th><th class="num">Uds</th><th class="num">Total</th><th></th></tr></thead>
-      <tbody>${c.lines.map((l, i) => `<tr><td class="trunc" title="${esc(l.product?.name ?? '')}">${esc(l.product?.name ?? '—')} <small>${esc(l.product?.sku ?? '')}</small></td>
-        <td class="num"><input type="number" data-pkr="${i}" data-k="packs" value="${l.packs}" min="1" step="1" inputmode="numeric" aria-label="Packs"></td>
-        <td class="num"><input type="number" data-pkr="${i}" data-k="upp" value="${l.upp}" min="1" step="1" inputmode="numeric" aria-label="Unidades por pack"></td>
-        <td class="num"><input type="number" data-pkr="${i}" data-k="unitCost" value="${l.unitCost}" min="0" step="0.0001" inputmode="decimal" aria-label="Costo unitario"></td>
-        <td class="num" data-out="u${i}">${fmtNum(l.units)}</td><td class="num" data-out="t${i}">${fmtMoney(l.total)}</td>
-        <td><button type="button" class="icon-btn x" data-pkdel="${i}" aria-label="Quitar ${esc(l.product?.name ?? '')}">×</button></td></tr>`).join('')}</tbody>` : `<tbody><tr><td>${emptyState('Compra vacía', 'Marca productos arriba y toca «Agregar seleccionados».')}</td></tr></tbody>`;
+    $('#pkRows').innerHTML = c.skus ? `<tbody>${c.lines.map((l, i) => {
+      const opts = Catalog.packs(l.productId);
+      const custom = !opts.includes(Number(l.upp));
+      return `<tr class="pk-line"><td>
+        <div class="pk-head"><b class="trunc" title="${esc(l.product?.name ?? '')}">${esc(l.product?.name ?? '—')}</b> <small>${esc(l.product?.sku ?? '')}</small><button type="button" class="icon-btn x" data-pkdel="${i}" aria-label="Quitar ${esc(l.product?.name ?? '')}">×</button></div>
+        <div class="pk-grid">
+          <label class="field">Empaque<select data-pkr="${i}" data-k="pack">${opts.map(n => `<option value="${n}"${!custom && n === Number(l.upp) ? ' selected' : ''}>${Catalog.packLabel(n)}</option>`).join('')}<option value="custom"${custom ? ' selected' : ''}>Otro (factor manual)</option></select></label>
+          <label class="field"${custom ? '' : ' hidden'} data-out="f${i}">Uds por empaque<input type="number" data-pkr="${i}" data-k="upp" value="${l.upp}" min="1" step="1" inputmode="numeric"></label>
+          <label class="field">Cantidad<input type="number" data-pkr="${i}" data-k="packs" value="${l.packs}" min="1" step="1" inputmode="numeric"></label>
+          <label class="field">Costo por empaque<input type="number" data-pkr="${i}" data-k="packCost" value="${l.packCost}" min="0" step="0.01" inputmode="decimal"></label>
+          <label class="field">Costo unitario<input type="number" data-pkr="${i}" data-k="unitCost" value="${l.unitCost}" min="0" step="0.0001" inputmode="decimal"></label>
+        </div>
+        <p class="pk-out" data-out="o${i}"></p>
+      </td></tr>`; }).join('')}</tbody>` : `<tbody><tr><td>${emptyState('Compra vacía', 'Marca productos arriba y toca «Agregar seleccionados».')}</td></tr></tbody>`;
     Catalog.pkTotals(c);
   },
   pkTotals(c = Catalog.calcPurchase()) {
-    c.lines.forEach((l, i) => { const u = $(`#pkRows [data-out="u${i}"]`), t = $(`#pkRows [data-out="t${i}"]`); if (u) u.textContent = fmtNum(l.units); if (t) t.textContent = fmtMoney(l.total); });
-    $('#purchasePreview').innerHTML = [['Total SKUs', fmtNum(c.skus)], ['Unidades', `+${fmtNum(c.units)}`], ['Monto total', fmtMoney(c.total)]].map(([k, v], i) => `<div${i === 2 ? ' class="grand"' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+    c.lines.forEach((l, i) => { const o = $(`#pkRows [data-out="o${i}"]`); if (o) o.innerHTML = `${fmtNum(l.packs)} × ${Catalog.packLabel(Number(l.upp))} = <b>${fmtNum(l.units)} uds</b> · costo/ud <b>${fmtMoney(l.units ? l.total / l.units : 0)}</b> · subtotal <b>${fmtMoney(l.total)}</b> · stock ${fmtNum(l.product?.stockUnits ?? 0)} → ${fmtNum((l.product?.stockUnits ?? 0) + l.units)}`; });
+    $('#purchasePreview').innerHTML = [['Total SKUs', fmtNum(c.skus)], ['Unidades base que entran', `+${fmtNum(c.units)}`], ['Costo unitario promedio', fmtMoney(c.units ? c.total / c.units : 0)], ['Monto total', fmtMoney(c.total)]].map(([k, v], i) => `<div${i === 3 ? ' class="grand"' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   },
 
   renderAdjustments() {
@@ -3709,7 +3730,7 @@ const Catalog = {
     const f = e.target.elements;
     const c = Catalog.calcPurchase();
     if (!c.skus) return toast('Agrega al menos un producto', 'error');
-    const bad = c.lines.find(l => !l.product || !Number.isInteger(Number(l.packs)) || l.packs < 1 || !Number.isInteger(Number(l.upp)) || l.upp < 1 || !(Number(l.unitCost) >= 0) || String(l.unitCost) === '');
+    const bad = c.lines.find(l => !l.product || !Number.isInteger(Number(l.packs)) || l.packs < 1 || !Number.isInteger(Number(l.upp)) || l.upp < 1 || !(Number(l.packCost) >= 0) || String(l.packCost) === '');
     if (bad) return toast(`Revisa cantidades y costo de ${bad.product?.name ?? 'un producto'}`, 'error');
     if (!isYmd(f.date.value)) return toast('Fecha inválida', 'error');
     const supplierNote = PickNew.value(f.supplierNote, suppliers());
@@ -3776,10 +3797,22 @@ $('#purchaseForm').addEventListener('input', e => {
   if (i === undefined) return;
   const row = Catalog.pk.rows[Number(i)];
   const k = e.target.dataset.k;
-  row[k] = k === 'unitCost' ? e.target.value : Math.floor(Number(e.target.value) || 0);
+  const el = n => $(`#pkRows [data-pkr="${i}"][data-k="${n}"]`);
+  const v = e.target.value;
+  if (k === 'pack') {
+    const custom = v === 'custom';
+    $(`#pkRows [data-out="f${i}"]`).hidden = !custom;
+    if (!custom) { row.upp = Number(v); el('upp').value = row.upp; }
+  } else if (k === 'packCost') row.packCost = v;
+  else if (k === 'unitCost') row.unitCost = v;
+  else row[k] = Math.floor(Number(v) || 0);
+  // costoUnitario = costoEmpaque / factor (y al revés); cambiar el factor conserva el costo unitario
+  if (k === 'unitCost') { row.packCost = v === '' ? '' : round2(Number(v) * (Number(row.upp) || 1)); el('packCost').value = row.packCost; }
+  else if (k === 'packCost') { row.unitCost = v === '' ? '' : round2(Number(v) / (Number(row.upp) || 1) * 10000) / 10000; el('unitCost').value = row.unitCost; }
+  else if (k === 'pack' || k === 'upp') { row.packCost = row.unitCost === '' ? '' : round2(Number(row.unitCost) * (Number(row.upp) || 1)); el('packCost').value = row.packCost; }
   Catalog.pkTotals();
 });
-$('#purchaseForm').addEventListener('change', e => { const id = e.target.dataset.pk; if (id) { e.target.checked ? Catalog.pk.sel.add(id) : Catalog.pk.sel.delete(id); Catalog.pkList(); } });
+$('#purchaseForm').addEventListener('change', e => { if (e.target.dataset.k === 'pack') e.target.dispatchEvent(new Event('input', { bubbles: true })); const id = e.target.dataset.pk; if (id) { e.target.checked ? Catalog.pk.sel.add(id) : Catalog.pk.sel.delete(id); Catalog.pkList(); } });
 $('#purchaseForm').addEventListener('click', e => {
   if (e.target.id === 'pkAll') { Catalog.pkVisible().forEach(p => Catalog.pk.sel.add(p.id)); return Catalog.pkList(); }
   if (e.target.id === 'pkAdd') return Catalog.pkAdd();
