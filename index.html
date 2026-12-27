@@ -1542,6 +1542,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <label class="field">Envío habitual<select name="defaultShippingId"></select><small>Se aplica solo al elegir este cliente en el POS.</small></label>
       <label class="check"><input type="checkbox" name="creditAllowed" checked> Permitir crédito (facturar dejando saldo)</label>
       <div class="field">Puntos<div id="editCustLoy"></div></div>
+      <label class="field">Tier manual<select name="tierManual"><option value="">AUTO</option><option>Bronce</option><option>Plata</option><option>Oro</option><option>Diamante</option></select><small id="editCustTier"></small></label>
       <p class="sync-note" id="editCustLegacy" hidden></p>
     </div>
     <div class="modal-foot doc-actions"><button class="btn primary" id="editCustSave">Guardar cambios</button></div>
@@ -3548,9 +3549,10 @@ const PL = {
 // ===== Loyalty: ledger derivado de ventas (sin columnas nuevas) =====
 // Devengo: 7 pts por $1 de venta neta en pedidos entregados y cerrados. Canjes: ítems «canje» (pts en manualDiscValue)
 // y descuentos «points» (pts en manualDiscValue). Anular la venta revierte ambos al no ser «live». FIFO con vigencia de 90 días.
-const LOY = { rate: 7, days: 90, min: 350, ptValue: 0.005, cap: 0.15, soon: 20, tiers: [[0, 'Bronce'], [1500, 'Plata'], [5000, 'Oro']] };
+const LOY = { rate: 7, days: 90, min: 350, ptValue: 0.005, cap: 0.15, soon: 20, tiers: [[0, 'Bronce'], [100, 'Plata'], [150, 'Oro'], [200, 'Diamante']] };
+const TIER_NAMES = LOY.tiers.map(t => t[1]);
 const Loyalty = {
-  CAT: 'pos_loyalty_catalog_v1', NOPTS: 'pos_promo_nopoints_v1',
+  CAT: 'pos_loyalty_catalog_v1', NOPTS: 'pos_promo_nopoints_v1', TIER: 'pos_customer_tier_v1',
   map(k) { try { return JSON.parse(read(LS, k) || '{}') || {}; } catch { return {}; } },
   setMap(k, id, v) { const m = Loyalty.map(k); v ? (m[id] = v) : delete m[id]; store(LS, k, JSON.stringify(m)); },
   price: productId => Number(Loyalty.map(Loyalty.CAT)[productId]) || 0,
@@ -3591,12 +3593,20 @@ const Loyalty = {
     const active = live_.reduce((t, l) => t + l.left, 0);
     const soonLots = live_.filter(l => (Date.parse(l.exp) - Date.parse(at)) / 864e5 < LOY.soon);
     const earned90 = ev.filter(x => x.type === 'earn' && x.date > addDays(at, -LOY.days)).reduce((t, x) => t + x.pts, 0);
-    const tier = [...LOY.tiers].reverse().find(([n]) => earned90 >= n)[1];
+    // Nivel por gasto neto (sin envío) de pedidos entregados y cerrados en los últimos 90 días; override manual opcional
+    const spend90 = round2(sales.filter(x => Loyalty.closed(x) && Loyalty.earnDate(x) > addDays(at, -LOY.days) && Loyalty.earnDate(x) <= at)
+      .reduce((t, x) => t + Loyalty.items(x).filter(i => !isBonus(i)).reduce((u, i) => u + (Number(i.lineTotal) || 0), 0), 0));
+    const tierAuto = [...LOY.tiers].reverse().find(([n]) => spend90 >= n)[1];
+    const tierManual = Loyalty.tierManual(custId);
+    const tier = tierManual || tierAuto;
     const next = active < LOY.min ? { label: `Mínimo de canje (${fmtNum(LOY.min)} pts)`, pts: LOY.min } : (c => (c ? { label: c.p.name, pts: c.pts } : null))(Loyalty.catalog().find(c => c.pts > active));
-    return { active, value: round2(active * LOY.ptValue), soon: soonLots.reduce((t, l) => t + l.left, 0), soonDate: soonLots.map(l => l.exp).sort()[0] ?? '', tier, next, moves: moves.sort((a, b) => b.date.localeCompare(a.date)), earned90 };
+    return { tier, tierAuto, tierManual, tierMode: tierManual ? 'Manual' : 'Auto', spend90, active, value: round2(active * LOY.ptValue), soon: soonLots.reduce((t, l) => t + l.left, 0), soonDate: soonLots.map(l => l.exp).sort()[0] ?? '', tier, next, moves: moves.sort((a, b) => b.date.localeCompare(a.date)), earned90 };
   },
   // Canje en factura: mínimo 350 pts, tope 15% del subtotal neto, no se combina con bonificaciones
   discCap: base => round2(base * LOY.cap),
+  tierManual: id => (v => (TIER_NAMES.includes(v) ? v : ''))(Loyalty.map(Loyalty.TIER)[id]),
+  setTier(id, v) { Loyalty.setMap(Loyalty.TIER, id, TIER_NAMES.includes(v) ? v : ''); },
+  tierBadge: L => `<span class="badge ${L.tierManual ? 'warn' : ''}" title="${L.tierManual ? `Asignado a mano · automático: ${L.tierAuto}` : `Gasto 90 días ${fmtMoney(L.spend90)}`}">${L.tierMode}</span>`,
   moveLabel: m => ({ earn: 'Acumulado', redeem: 'Canjeado', expire: 'Vencido' })[m.type],
   // ----- Tarjeta (HTML para PDF y canvas para imagen) -----
   data(custId) {
@@ -6998,8 +7008,9 @@ const Customers = {
   loyalty(c) {
     const L = Loyalty.ledger(c.id);
     const cat = Loyalty.catalog();
-    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel ${esc(L.tier)}</strong><button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></div>
-      <div class="loy-kpis"><div><span>Activos (FIFO)</span><b>${fmtNum(L.active)}</b></div><div><span>Valor</span><b>${fmtMoney(L.value)}</b></div>${L.soon ? `<div class="warn"><span>Por vencer</span><b>${fmtNum(L.soon)}</b></div>` : `<div><span>Ganados 90 d</span><b>${fmtNum(L.earned90)}</b></div>`}</div>
+    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel ${esc(L.tier)} ${Loyalty.tierBadge(L)}</strong><button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></div>
+      <div class="loy-kpis"><div><span>Activos (FIFO)</span><b>${fmtNum(L.active)}</b></div><div><span>Valor</span><b>${fmtMoney(L.value)}</b></div>${L.soon ? `<div class="warn"><span>Por vencer</span><b>${fmtNum(L.soon)}</b></div>` : `<div><span>Gasto 90 d</span><b>${fmtMoney(L.spend90)}</b></div>`}</div>
+      <small class="sync-note">Nivel automático por gasto en 90 días: Bronce &lt; $100 · Plata $100 · Oro $150 · Diamante $200${L.tierManual ? ` · asignado a mano (automático: ${esc(L.tierAuto)})` : ''}</small>
       ${cat.length ? `<details><summary>Catálogo de canje (${fmtNum(cat.length)})</summary>${cat.map(x => `<div class="loy-row"><span>${esc(x.p.name)} <small>${esc(x.p.sku)}</small></span><small>${fmtNum(x.pts)} pts</small><button type="button" class="btn sm" data-loy-redeem="${esc(x.p.id)}"${x.pts > L.active || x.p.stockUnits < 1 ? ' disabled' : ''}>Canjear</button></div>`).join('')}</details>` : '<small class="sync-note">Sin premios en el catálogo. Configúralos en Promos de cada producto.</small>'}
       <details><summary>Movimientos (${fmtNum(L.moves.length)})</summary>${L.moves.slice(0, 30).map(m => `<div class="loy-row"><small>${esc(fmtDate(m.date))}</small><span>${Loyalty.moveLabel(m)} · ${esc(m.ref || '')}</span><b>${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</b></div>`).join('') || '<small>Sin movimientos.</small>'}</details>
     </section>`;
@@ -7017,7 +7028,10 @@ const Customers = {
     f.notes.value = c.notes || '';
     f.defaultShippingId.innerHTML = CustShip.options(CustShip.get(c.id)?.id);
     f.creditAllowed.checked = CustCredit.allowed(c.id);
-    $('#editCustLoy').innerHTML = `${Loyalty.badge(c.id)} <small>${esc(Loyalty.ledger(c.id).tier)} · toca para ver o compartir la tarjeta</small>`;
+    const LL = Loyalty.ledger(c.id);
+    $('#editCustLoy').innerHTML = `${Loyalty.badge(c.id)} <small>${esc(LL.tier)} ${Loyalty.tierBadge(LL)} · toca para ver o compartir la tarjeta</small>`;
+    f.tierManual.value = LL.tierManual;
+    $('#editCustTier').textContent = `Automático: ${LL.tierAuto} (gasto 90 días ${fmtMoney(LL.spend90)})`;
     const o = Addr.parse(c.address);
     $('#editCustLegacy').hidden = !c.address || Addr.serialize(o) === String(c.address).trim();
     $('#editCustLegacy').textContent = `Dirección original: «${c.address}». Se acomodó en los campos; lo que no se reconoció quedó en Referencia.`;
@@ -7037,6 +7051,8 @@ const Customers = {
     if (dup) return toast(`Ese teléfono ya es de ${dup.name}`, 'error');
     const next = { ...old, name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
     const changed = ['name', 'phone', 'address', 'notes'].filter(k => String(old[k] ?? '') !== String(next[k] ?? ''));
+    const tierOld = Loyalty.tierManual(old.id);
+    if (f.tierManual.value !== tierOld) { Loyalty.setTier(old.id, f.tierManual.value); if (!changed.length && f.creditAllowed.checked === CustCredit.allowed(old.id) && f.defaultShippingId.value === (CustShip.get(old.id)?.id ?? '')) { $('#editCustModal').close(); Customers.render(); return toast(f.tierManual.value ? `Tier manual: ${f.tierManual.value}` : 'Tier en automático'); } }
     const credOld = CustCredit.allowed(old.id);
     if (f.creditAllowed.checked !== credOld) { CustCredit.set(old.id, f.creditAllowed.checked); if (!changed.length && f.defaultShippingId.value === (CustShip.get(old.id)?.id ?? '')) { $('#editCustModal').close(); Customers.render(); return toast(f.creditAllowed.checked ? 'Crédito permitido' : 'Crédito bloqueado'); } }
     const shipOld = CustShip.get(old.id)?.id ?? '';
