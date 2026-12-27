@@ -271,7 +271,11 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 .exp-row small{color:var(--muted)}
 .exp-row .trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-body{font-variant-numeric:tabular-nums}
-.pl-body,#expForm{display:block!important}
+.pl-body,#expForm,.conc-body{display:block!important}
+.conc-body>*+*{margin-top:12px}
+.conc-body .btn{width:100%;min-height:44px}
+#concTable input{width:4.5rem;min-height:40px;font-size:16px;text-align:right}
+#concTable .pos{color:#15803d}
 .pl-body>*+*,#expForm>*+*{margin-top:12px}
 .pl-body>*,#expForm>*{flex-shrink:0}
 #expForm>.btn{width:100%;min-height:44px}
@@ -910,6 +914,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <button type="button" class="btn" id="openProductDetail">Detalle productos</button>
         <button type="button" class="btn" id="invPdf">PDF Inventario</button>
         <button type="button" class="btn" id="invCount">Enviar conteo (WhatsApp / Checklist)</button>
+        <button type="button" class="btn" id="invConcile">Conciliar conteo</button>
         <button type="button" class="btn" id="newPurchase">Registrar compra</button>
         <button type="button" class="btn primary" data-new-product>Nuevo producto</button>
       </div>
@@ -1427,6 +1432,19 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
 </dialog>
 
+<dialog class="modal drawer" id="concModal" aria-labelledby="concTitle">
+  <div class="modal-head">
+    <h2 id="concTitle">Conciliar conteo</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body conc-body">
+    <p class="sync-note" id="concInfo"></p>
+    <label class="field">Pega el resumen recibido por WhatsApp<textarea id="concPaste" rows="4" placeholder="✅ Regia 750ml: OK (17)&#10;❌ Suprema 330ml: esperado 70, real 68"></textarea></label>
+    <button type="button" class="btn" id="concParse">Leer resumen</button>
+    <div class="table-wrap"><table class="table compact dash-tbl" id="concTable"></table></div>
+    <button type="button" class="btn primary" id="concApply" disabled>Sin diferencias</button>
+  </div>
+</dialog>
 <dialog class="modal drawer" id="expModal" aria-labelledby="expTitle">
   <div class="modal-head">
     <h2 id="expTitle">Gastos (OPEX)</h2>
@@ -3647,7 +3665,7 @@ main{padding:12px;display:grid;gap:12px;max-width:560px;margin:0 auto}
 footer{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ddd;padding:12px 12px calc(12px + env(safe-area-inset-bottom));display:grid;gap:8px}
 footer button{min-height:52px;border-radius:14px;border:0;background:#16a34a;color:#fff;font-size:17px;font-weight:800}footer .cp{background:#fff;color:#111;border:2px solid #ddd;min-height:44px;font-size:15px}
 #t{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 14px;border-radius:10px;display:none}
-</style></head><body><header><h1></h1><p id="st"></p><div class="bar"><i id="pg"></i></div></header><main id="m"></main>
+</style></head><body><noscript><p style="padding:16px;font-weight:700">Activa JavaScript en el navegador para marcar el conteo. Esperado por producto: ${CountSheet.items().map(x => `${esc(x.name)} ${x.expected}`).join(' · ')}</p></noscript><header><h1></h1><p id="st"></p><div class="bar"><i id="pg"></i></div></header><main id="m"></main>
 <footer><button id="wa">Enviar confirmación por WhatsApp</button><button class="cp" id="cp">Copiar resumen</button></footer><div id="t"></div>
 <script>
 const D=${data};document.documentElement.style.setProperty('--b',D.brand);
@@ -3670,7 +3688,22 @@ document.getElementById('cp').onclick=copy;render();
     const it = CountSheet.items();
     return [`*${DB.config.businessName || 'Inventario'}* · Conteo ${fmtDate(today())}`, 'Abre el archivo adjunto y marca cada producto (✅/❌).', ...it.map(x => `• ${x.name}${x.pack ? ` (${x.pack})` : ''}: esperado ${fmtNum(x.expected)}`)].join('\n');
   },
+  // Snapshot del esperado al generar el checklist (memoria + localStorage) para conciliar después
+  SNAP: 'pos_count_snapshot_v1',
+  last: null,
+  snapshot() {
+    const snap = { date: today(), at: new Date().toISOString(), items: DB.products.filter(p => p.active !== false).map(p => ({ productId: p.id, sku: p.sku, name: p.name, expected: p.stockUnits })) };
+    CountSheet.last = snap;
+    store(LS, CountSheet.SNAP, JSON.stringify(snap));
+    return snap;
+  },
+  getSnapshot() {
+    if (CountSheet.last) return CountSheet.last;
+    try { const v = JSON.parse(read(LS, CountSheet.SNAP) || 'null'); if (v?.items?.length) return (CountSheet.last = v); } catch {}
+    return null;
+  },
   async send() {
+    CountSheet.snapshot();
     const name = `Conteo_${today()}.html`;
     const blob = new Blob([CountSheet.file()], { type: 'text/html;charset=utf-8' });
     const text = CountSheet.text();
@@ -3682,6 +3715,73 @@ document.getElementById('cp').onclick=copy;render();
     download(blob, name);
     toast('Checklist descargado y mensaje copiado: adjúntalo en WhatsApp');
     openWa(waLink('', text));
+  }
+};
+// Conciliar conteo: lee el resumen de WhatsApp (✅/❌) y registra ajustes «Diferencia de conteo» (ajuste = contado − esperado del snapshot)
+const Concile = {
+  rows: [],
+  open() {
+    if (!guard('edit_catalog')) return;
+    const snap = CountSheet.getSnapshot() ?? { date: today(), items: DB.products.filter(p => p.active !== false).map(p => ({ productId: p.id, sku: p.sku, name: p.name, expected: p.stockUnits })) };
+    Concile.snap = snap;
+    Concile.rows = [...snap.items].sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'es', { numeric: true })).map(x => ({ ...x, counted: '' }));
+    $('#concPaste').value = '';
+    $('#concInfo').textContent = CountSheet.last || read(LS, CountSheet.SNAP) ? `Esperado tomado del checklist del ${fmtDate(snap.date)}.` : 'No hay checklist generado: se usa el stock actual como esperado.';
+    Concile.render();
+    $('#concModal').showModal();
+  },
+  parse() {
+    const txt = $('#concPaste').value;
+    let n = 0;
+    txt.split(/\n/).forEach(line => {
+      const ok = /✅\s*(.+?):\s*OK\s*\((\d+)\)/.exec(line);
+      const bad = /❌\s*(.+?):\s*esperado\s*(\d+),\s*real\s*(\d+)/i.exec(line);
+      const m = ok ? [ok[1], ok[2]] : bad ? [bad[1], bad[3]] : null;
+      if (!m) return;
+      const row = Concile.rows.find(x => norm(x.name) === norm(m[0].trim()));
+      if (row) { row.counted = String(Number(m[1])); n++; }
+    });
+    Concile.render();
+    toast(n ? `${fmtNum(n)} producto(s) leídos del resumen` : 'No se reconoció ninguna línea ✅/❌', n ? 'ok' : 'error');
+  },
+  render() {
+    const cur = id => DB.products.find(p => p.id === id)?.stockUnits ?? 0;
+    $('#concTable').innerHTML = `<thead><tr><th>Producto</th><th class="num">Esperado</th><th class="num">Contado</th><th class="num">Ajuste</th></tr></thead><tbody>${Concile.rows.map((x, i) => {
+      const d = x.counted === '' ? null : Number(x.counted) - x.expected;
+      return `<tr><td class="trunc" title="${esc(x.name)}">${esc(x.name)}<small> · actual ${fmtNum(cur(x.productId))}</small></td><td class="num">${fmtNum(x.expected)}</td><td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-conc="${i}" value="${esc(x.counted)}" aria-label="Contado ${esc(x.name)}"></td><td class="num ${d ? (d < 0 ? 'neg' : 'pos') : ''}" data-cd="${i}">${d === null ? '—' : `${d > 0 ? '+' : ''}${fmtNum(d)}`}</td></tr>`;
+    }).join('')}</tbody>`;
+    Concile.sum();
+  },
+  sum() {
+    const ch = Concile.rows.filter(x => x.counted !== '' && Number(x.counted) !== x.expected);
+    $('#concApply').textContent = ch.length ? `Aplicar ${fmtNum(ch.length)} ajuste(s)` : 'Sin diferencias';
+    $('#concApply').disabled = !ch.length;
+  },
+  apply() {
+    if (!guard('edit_catalog')) return;
+    const ch = Concile.rows.filter(x => x.counted !== '' && Number.isInteger(Number(x.counted)) && Number(x.counted) >= 0 && Number(x.counted) !== x.expected);
+    const adjs = [], prods = [], logs = [];
+    for (const x of ch) {
+      const p = DB.products.find(q => q.id === x.productId);
+      if (!p) continue;
+      const delta = Number(x.counted) - x.expected;
+      if (p.stockUnits + delta < 0) return toast(`${p.name}: el ajuste dejaría stock negativo (${fmtNum(p.stockUnits)} ${delta})`, 'error');
+      const reason = `Conciliación de conteo ${fmtDate(Concile.snap.date)}: esperado ${x.expected}, contado ${x.counted}`;
+      const adj = { id: uid(), productId: p.id, type: 'count_diff', deltaUnits: delta, reason, createdAt: new Date().toISOString(), ...actor() };
+      adjs.push(adj); prods.push({ ...p, stockUnits: p.stockUnits + delta });
+      logs.push(audit('products', p.id, 'stock_adjust', `${p.sku}: ${ADJUST_TYPES.count_diff} ${delta > 0 ? '+' : ''}${delta} uds (${p.stockUnits} → ${p.stockUnits + delta}) · ${reason}`));
+    }
+    if (!adjs.length) return toast('No hay diferencias que aplicar');
+    if (!confirm(`¿Registrar ${adjs.length} ajuste(s) de inventario?`)) return;
+    if (!commitState({
+      action: 'edit_catalog',
+      patch: () => { DB.stock_adjustments.push(...adjs); DB.products = DB.products.map(x => prods.find(q => q.id === x.id) ?? x); },
+      audit: logs,
+      sync: [...adjs.map(a => ['save', 'stock_adjustments', a.id]), ...prods.map(p => ['save', 'products', p.id])],
+      affected: ['catalog', 'pos', 'dashboard']
+    })) return;
+    $('#concModal').close();
+    toast(`Conciliación registrada: ${fmtNum(adjs.length)} ajuste(s)`);
   }
 };
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
@@ -7418,6 +7518,20 @@ $('#pmList').addEventListener('change', e => { const i = e.target.dataset.pmOn; 
 $('#pmList').addEventListener('click', e => { const i = e.target.closest('[data-pm-del]')?.dataset.pmDel; if (i !== undefined) PayM.del(Number(i)); });
 $('#invPdf').addEventListener('click', InvPdf.open);
 $('#invCount').addEventListener('click', CountSheet.send);
+$('#invConcile').addEventListener('click', Concile.open);
+$('#concParse').addEventListener('click', Concile.parse);
+$('#concApply').addEventListener('click', Concile.apply);
+$('#concTable').addEventListener('input', e => {
+  const i = e.target.dataset.conc;
+  if (i === undefined) return;
+  const x = Concile.rows[Number(i)];
+  x.counted = e.target.value.trim() === '' ? '' : String(Math.max(0, Math.floor(Number(e.target.value) || 0)));
+  const d = x.counted === '' ? null : Number(x.counted) - x.expected;
+  const c = $(`#concTable [data-cd="${i}"]`);
+  c.textContent = d === null ? '—' : `${d > 0 ? '+' : ''}${fmtNum(d)}`;
+  c.className = `num ${d ? (d < 0 ? 'neg' : 'pos') : ''}`;
+  Concile.sum();
+});
 $('#buyTabs').addEventListener('click', e => { const t = e.target.closest('[data-buytab]')?.dataset.buytab; if (t) { DashBuy.tab = t; DashBuy.render(); } });
 $('#buyGrain').addEventListener('change', DashBuy.render);
 $('#buyCsv').addEventListener('click', DashBuy.csv);
