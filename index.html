@@ -295,6 +295,15 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 #payBlock[hidden]{display:none}
 .pay-hint{color:var(--bad,#b91c1c);font-weight:600}
 .quick-pay button:disabled{opacity:.45;cursor:not-allowed;text-decoration:line-through}
+.pts-box{display:grid;gap:4px;border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
+.pts-box small{color:var(--muted);font-variant-numeric:tabular-nums}
+.loy-box{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0;display:grid;gap:8px;font-variant-numeric:tabular-nums}
+.loy-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.loy-kpis div{background:var(--surface-2,#f6f6f3);border-radius:10px;padding:8px}
+.loy-kpis span{display:block;font-size:.75rem;color:var(--muted)}.loy-kpis b{font-size:1.1rem}
+.loy-kpis .warn b{color:#b45309}
+.loy-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;border-bottom:1px solid var(--line);font-size:.9rem}
+.loy-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -900,6 +909,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <button type="button" class="btn" id="exportProducts">Exportar</button>
         <button type="button" class="btn" id="openProductDetail">Detalle productos</button>
         <button type="button" class="btn" id="invPdf">PDF Inventario</button>
+        <button type="button" class="btn" id="invCount">Enviar conteo (WhatsApp / Checklist)</button>
         <button type="button" class="btn" id="newPurchase">Registrar compra</button>
         <button type="button" class="btn primary" data-new-product>Nuevo producto</button>
       </div>
@@ -1246,6 +1256,11 @@ tr.void td:not(:last-child){text-decoration:line-through}
       </div>
       <button class="btn primary">Guardar promo</button>
     </form>
+    <fieldset class="pm-box" id="loyProd"><legend>Puntos (loyalty)</legend>
+      <label class="check"><input type="checkbox" id="loyNoPts"> Sus promos no acumulan puntos</label>
+      <label class="field">Canje por puntos (pts por unidad, 0 = no canjeable)<input type="number" id="loyPrice" min="0" step="1" inputmode="numeric"></label>
+      <small>Se guarda al momento en este dispositivo.</small>
+    </fieldset>
   </div>
 </dialog>
 
@@ -1302,6 +1317,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
           </div>
           <p class="sync-note">No se acumula: aplica solo a productos sin promo ni descuento propio.</p>
           <details class="sku-ex" id="posExcl"><summary>Excluir SKUs del descuento <span class="badge" id="posExclN">0</span></summary><input type="search" class="sku-ex-q" data-exq="pos" placeholder="Buscar SKU o producto" autocomplete="off"><div class="sku-ex-list" id="posExclList"></div></details>
+          <div class="pts-box"><label class="field">Usar puntos del cliente<input type="number" name="usePoints" min="0" step="1" inputmode="numeric" placeholder="0"></label><small id="ptsInfo"></small></div>
           <label class="field">Descuento adicional en cascada (%)<input type="number" name="cascadePct" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0"><small>Se aplica sobre el total ya calculado (con promos y descuentos). No incluye el envío.</small></label>
         </div>
       </details>
@@ -1778,7 +1794,9 @@ const cleanScriptUrl = raw => {
   return m ? m[0].replace(/\/dev$/i, '/exec') : v;
 };
 // Diagnóstico exacto de una respuesta que no es JSON válido de Apps Script
-const isBonus = i => i?.manualDiscType === 'bonus';
+// Ítems gratis: bonificación o canje por puntos (descuentan stock, cobran $0, su costo es trade spend)
+const isCanje = i => i?.manualDiscType === 'canje';
+const isBonus = i => i?.manualDiscType === 'bonus' || isCanje(i);
 // Precuenta mientras haya saldo; Factura al quedar pagada (derivado del estado: sin columnas nuevas)
 const saleDoc = s => (s.status === 'paid' || (Number(s.balanceDue) || 0) <= 0 ? 'FACTURA' : 'PRECUENTA');
 const saleDocLabel = s => (saleDoc(s) === 'FACTURA' ? 'Factura' : 'Precuenta');
@@ -3407,13 +3425,14 @@ const PL = {
     // Comisiones y envío: solo pedidos entregados y cerrados (sin saldo)
     const closed = sales.filter(x => x.deliveredAt && (Number(x.balanceDue) || 0) <= 0);
     const commissions = sum(closed, x => x.commissionAmount);
+    // Envío cobrado en pedidos entregados y cerrados = ingreso; el costo de envío solo si se registró como gasto de envío
     const shipIn = sum(closed, x => x.deliveryFeeAtSale ?? x.deliveryFee);
-    const shipOut = shipIn;
+    const shipOut = sum(DB.expenses.filter(x => !x.voided && ym(x.date) === k && /env[ií]o|repart/i.test(`${x.category} ${x.note}`)), x => x.amount);
     const shipNet = round2(shipIn - shipOut);
     const exps = DB.expenses.filter(x => !x.voided && ym(x.date) === k);
-    const opex = sum(exps, x => x.amount);
+    const opex = round2(sum(exps, x => x.amount) - shipOut);
     const op = round2(grossProfit - bonis - commissions + shipNet - opex);
-    return { k, sales, closed, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
+    return { k, sales, closed, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
   },
   open() {
     if (!guard('view_costs')) return;
@@ -3433,8 +3452,9 @@ const PL = {
       ${row('(−) COGS (sin bonificaciones)', -p.cogs)}
       ${row('Utilidad bruta', p.grossProfit, 'sub', p.net > 0 ? `${(p.grossProfit / p.net * 100).toFixed(1)}% de venta neta` : '')}
       ${row('(−) Trade spend · bonis costo', -p.bonis, '', `Trade spend total ${fmtMoney(p.tradeSpend)} = Desc. ${fmtMoney(p.disc)} (ya restado arriba) + Bonis ${fmtMoney(p.bonis)} · ${(p.tsPct * 100).toFixed(1)}% de venta bruta`)}
-      ${row('(−) Comisiones', -p.commissions, '', `Solo ${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
-      ${row('(±) Envío neto', p.shipNet, '', `Cobrado ${fmtMoney(p.shipIn)} − pagado al repartidor ${fmtMoney(p.shipIn)}`)}
+      ${row('(−) Comisiones devengadas', -p.commissions, '', `Solo pedidos entregados y sin saldo (${fmtNum(p.closed.length)}); sin precuentas, reservas, pendientes ni anuladas`)}
+      ${row('(+) Ingresos por envío', p.shipIn, '', `${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
+      ${p.shipOut ? `${row('(−) Costo de envío', -p.shipOut, '', 'Gastos con «envío» o «repartidor» en la nota')}${row('Envío neto', p.shipNet, 'sub')}` : ''}
       ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))}` : 'Sin gastos registrados')}
       ${row('Utilidad operativa', p.op, 'tot', p.net > 0 ? `${(p.op / p.net * 100).toFixed(1)}% de venta neta` : '')}
     </div>`;
@@ -3449,6 +3469,218 @@ const PL = {
     const open = DB.sales.filter(x => live(x) && (Number(x.balanceDue) || 0) > 0);
     const ob = round2(open.reduce((t, x) => t + (Number(x.balanceDue) || 0), 0));
     $('#plBalances').innerHTML = `<div class="card"><span>Por cobrar</span><strong>${fmtMoney(lr + ob)}</strong><small>Préstamos ${fmtMoney(lr)} · ${fmtNum(open.length)} precuenta(s)/factura(s) con saldo ${fmtMoney(ob)}</small></div><div class="card"><span>Por pagar</span><strong>${fmtMoney(lp)}</strong><small>${fmtNum(act.filter(l => l.direction === 'payable').length)} deuda(s) activa(s)</small></div>`;
+  }
+};
+// ===== Loyalty: ledger derivado de ventas (sin columnas nuevas) =====
+// Devengo: 7 pts por $1 de venta neta en pedidos entregados y cerrados. Canjes: ítems «canje» (pts en manualDiscValue)
+// y descuentos «points» (pts en manualDiscValue). Anular la venta revierte ambos al no ser «live». FIFO con vigencia de 90 días.
+const LOY = { rate: 7, days: 90, min: 350, ptValue: 0.005, cap: 0.15, soon: 20, tiers: [[0, 'Bronce'], [1500, 'Plata'], [5000, 'Oro']] };
+const Loyalty = {
+  CAT: 'pos_loyalty_catalog_v1', NOPTS: 'pos_promo_nopoints_v1',
+  map(k) { try { return JSON.parse(read(LS, k) || '{}') || {}; } catch { return {}; } },
+  setMap(k, id, v) { const m = Loyalty.map(k); v ? (m[id] = v) : delete m[id]; store(LS, k, JSON.stringify(m)); },
+  price: productId => Number(Loyalty.map(Loyalty.CAT)[productId]) || 0,
+  catalog: () => DB.products.filter(p => p.active !== false && Loyalty.price(p.id) > 0).map(p => ({ p, pts: Loyalty.price(p.id) })).sort((a, b) => a.pts - b.pts),
+  noPoints: productId => !!Loyalty.map(Loyalty.NOPTS)[productId],
+  items: s => DB.sale_items.filter(i => i.saleId === s.id),
+  closed: s => live(s) && !!s.deliveredAt && (Number(s.balanceDue) || 0) <= 0,
+  earnDate(s) {
+    const pays = DB.payments.filter(p => p.saleId === s.id && !p.voided).map(p => ymd(p.date || p.paidAt || p.createdAt)).filter(Boolean);
+    return [ymd(s.deliveredAt), ...pays].filter(Boolean).sort().at(-1) || ymd(s.date);
+  },
+  earnOf(s) {
+    if (!Loyalty.closed(s)) return 0;
+    const items = Loyalty.items(s);
+    if (items.some(i => (Number(i.promoDiscAmount) || 0) > 0 && Loyalty.noPoints(i.productId))) return 0;
+    const net = items.filter(i => !isBonus(i)).reduce((t, i) => t + (Number(i.lineTotal) || 0), 0);
+    return Math.max(0, Math.floor(round2(net) * LOY.rate));
+  },
+  redeemOf: s => (live(s) ? Loyalty.items(s).reduce((t, i) => t + (isCanje(i) || i.manualDiscType === 'points' ? Math.round(Number(i.manualDiscValue) || 0) : 0), 0) : 0),
+  ledger(custId, at = today()) {
+    const sales = DB.sales.filter(s => s.customerId === custId);
+    const ev = [];
+    sales.forEach(s => {
+      const e = Loyalty.earnOf(s); if (e) ev.push({ type: 'earn', date: Loyalty.earnDate(s), pts: e, ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
+      const rd = Loyalty.redeemOf(s); if (rd) ev.push({ type: 'redeem', date: ymd(s.date), pts: rd, ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
+    });
+    ev.sort((a, b) => a.date.localeCompare(b.date) || (a.type === 'earn' ? -1 : 1));
+    const lots = [];
+    const moves = [];
+    ev.forEach(x => {
+      if (x.type === 'earn') { lots.push({ date: x.date, exp: addDays(x.date, LOY.days), left: x.pts }); moves.push(x); return; }
+      let need = x.pts;
+      lots.filter(l => l.exp > x.date && l.left > 0).forEach(l => { const u = Math.min(l.left, need); l.left -= u; need -= u; });
+      moves.push(x);
+    });
+    lots.filter(l => l.exp <= at && l.left > 0).forEach(l => moves.push({ type: 'expire', date: l.exp, pts: l.left, ref: `De ${fmtDate(l.date)}` }));
+    const live_ = lots.filter(l => l.exp > at && l.left > 0);
+    const active = live_.reduce((t, l) => t + l.left, 0);
+    const soonLots = live_.filter(l => (Date.parse(l.exp) - Date.parse(at)) / 864e5 < LOY.soon);
+    const earned90 = ev.filter(x => x.type === 'earn' && x.date > addDays(at, -LOY.days)).reduce((t, x) => t + x.pts, 0);
+    const tier = [...LOY.tiers].reverse().find(([n]) => earned90 >= n)[1];
+    const next = active < LOY.min ? { label: `Mínimo de canje (${fmtNum(LOY.min)} pts)`, pts: LOY.min } : (c => (c ? { label: c.p.name, pts: c.pts } : null))(Loyalty.catalog().find(c => c.pts > active));
+    return { active, value: round2(active * LOY.ptValue), soon: soonLots.reduce((t, l) => t + l.left, 0), soonDate: soonLots.map(l => l.exp).sort()[0] ?? '', tier, next, moves: moves.sort((a, b) => b.date.localeCompare(a.date)), earned90 };
+  },
+  // Canje en factura: mínimo 350 pts, tope 15% del subtotal neto, no se combina con bonificaciones
+  discCap: base => round2(base * LOY.cap),
+  moveLabel: m => ({ earn: 'Acumulado', redeem: 'Canjeado', expire: 'Vencido' })[m.type],
+  // ----- Tarjeta (HTML para PDF y canvas para imagen) -----
+  data(custId) {
+    const c = DB.customers.find(x => x.id === custId);
+    return c ? { c, L: Loyalty.ledger(c.id), biz: DB.config.businessName || 'Mi negocio', primary: DB.config.primaryColor || '#414435', accent: DB.config.accentColor || '#d4a84b' } : null;
+  },
+  progress(L) { return L.next ? Math.min(1, L.active / L.next.pts) : 1; },
+  html(custId) {
+    const d = Loyalty.data(custId);
+    if (!d) return '';
+    const { c, L } = d;
+    const pct = Math.round(Loyalty.progress(L) * 100);
+    return `<div class="loy-doc"><style>
+      .loy-doc{font-variant-numeric:tabular-nums;color:#111;max-width:520px;margin:0 auto;font-family:inherit}
+      .loy-card{border-radius:20px;overflow:hidden;border:1px solid #e5e5e5;background:#fff}
+      .loy-top{background:${esc(d.primary)};color:#fff;padding:18px 20px}
+      .loy-top small{opacity:.8;letter-spacing:.08em;text-transform:uppercase;font-size:11px}
+      .loy-top h2{margin:4px 0 0;font-size:20px}
+      .loy-mid{padding:18px 20px;display:grid;gap:10px}
+      .loy-name{display:flex;justify-content:space-between;align-items:center;gap:8px}
+      .loy-name b{font-size:18px}.loy-tier{background:${esc(d.accent)};color:#111;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
+      .loy-pts span{display:block;font-size:12px;color:#666}.loy-pts b{font-size:44px;line-height:1}.loy-pts small{color:#666}
+      .loy-bar{height:10px;background:#eee;border-radius:999px;overflow:hidden}.loy-bar i{display:block;height:100%;background:${esc(d.accent)}}
+      .loy-soon{background:#fef3c7;color:#92400e;border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700}
+      .loy-foot{border-top:1px dashed #ddd;padding:10px 20px;font-size:11px;color:#666}
+      .loy-doc table{width:100%;border-collapse:collapse;font-size:12px;margin-top:14px}.loy-doc th,.loy-doc td{padding:6px;border-bottom:1px solid #eee;text-align:left}.loy-doc .n{text-align:right}
+      @media print{.loy-top,.loy-tier,.loy-bar i,.loy-soon{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+    </style>
+    <div class="loy-card"><div class="loy-top"><small>Tarjeta de puntos</small><h2>${esc(d.biz)}</h2></div>
+      <div class="loy-mid">
+        <div class="loy-name"><b>${esc(c.name || c.phone)}</b><span class="loy-tier">${esc(L.tier)}</span></div>
+        <div class="loy-pts"><span>Puntos activos</span><b>${fmtNum(L.active)}</b> <small>≈ ${fmtMoney(L.value)}</small></div>
+        ${L.next ? `<div><div class="loy-bar"><i style="width:${pct}%"></i></div><small>${fmtNum(L.active)} / ${fmtNum(L.next.pts)} pts · ${esc(L.next.label)}</small></div>` : '<small>¡Puedes canjear cualquier premio del catálogo!</small>'}
+        ${L.soon ? `<div class="loy-soon">⚠ ${fmtNum(L.soon)} pts por vencer · ${esc(fmtDate(L.soonDate))}</div>` : ''}
+      </div>
+      <div class="loy-foot">Corte ${esc(fmtDate(today()))} · ${LOY.rate} pts por $1 en pedidos entregados y pagados · los puntos vencen a los ${LOY.days} días (se usan primero los más antiguos).</div>
+    </div>
+    <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Ref.</th><th class="n">Pts</th></tr></thead><tbody>${L.moves.slice(0, 12).map(m => `<tr><td>${esc(fmtDate(m.date))}</td><td>${Loyalty.moveLabel(m)}</td><td>${esc(m.ref || '')}</td><td class="n">${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</td></tr>`).join('') || '<tr><td colspan="4">Sin movimientos todavía.</td></tr>'}</tbody></table>
+    </div>`;
+  },
+  canvas(custId) {
+    const d = Loyalty.data(custId);
+    const { c, L } = d;
+    const W = 720, H = 1180, k = document.createElement('canvas');
+    k.width = W; k.height = H;
+    const x = k.getContext('2d');
+    const font = (w, sz) => `${w} ${sz}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+    const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
+    x.fillStyle = '#f4f4f1'; x.fillRect(0, 0, W, H);
+    rr(40, 40, W - 80, H - 80, 36); x.fillStyle = '#fff'; x.fill();
+    x.save(); rr(40, 40, W - 80, 230, 36); x.clip(); x.fillStyle = d.primary; x.fillRect(40, 40, W - 80, 260); x.restore();
+    x.fillStyle = 'rgba(255,255,255,.8)'; x.font = font(700, 22); x.fillText('TARJETA DE PUNTOS', 80, 110);
+    x.fillStyle = '#fff'; x.font = font(800, 44); x.fillText(d.biz.slice(0, 22), 80, 170);
+    x.font = font(500, 22); x.fillStyle = 'rgba(255,255,255,.85)'; x.fillText(`Corte ${fmtDate(today())}`, 80, 220);
+    x.fillStyle = '#111'; x.font = font(800, 40); x.fillText(String(c.name || c.phone).slice(0, 24), 80, 340);
+    x.font = font(800, 24); const tw = x.measureText(L.tier).width + 36; rr(80, 362, tw, 44, 22); x.fillStyle = d.accent; x.fill(); x.fillStyle = '#111'; x.fillText(L.tier, 98, 393);
+    x.fillStyle = '#666'; x.font = font(600, 26); x.fillText('Puntos activos', 80, 480);
+    x.fillStyle = '#111'; x.font = font(900, 120); x.fillText(fmtNum(L.active), 76, 600);
+    x.fillStyle = '#666'; x.font = font(500, 26); x.fillText(`≈ ${fmtMoney(L.value)} en canjes`, 80, 645);
+    if (L.next) {
+      rr(80, 700, W - 160, 22, 11); x.fillStyle = '#eee'; x.fill();
+      rr(80, 700, Math.max(22, (W - 160) * Loyalty.progress(L)), 22, 11); x.fillStyle = d.accent; x.fill();
+      x.fillStyle = '#444'; x.font = font(600, 24); x.fillText(`${fmtNum(L.active)} / ${fmtNum(L.next.pts)} pts · ${L.next.label}`.slice(0, 46), 80, 760);
+    } else { x.fillStyle = '#444'; x.font = font(600, 24); x.fillText('¡Puedes canjear cualquier premio!', 80, 760); }
+    if (L.soon) { rr(80, 800, W - 160, 80, 18); x.fillStyle = '#fef3c7'; x.fill(); x.fillStyle = '#92400e'; x.font = font(800, 26); x.fillText(`⚠ ${fmtNum(L.soon)} pts por vencer · ${fmtDate(L.soonDate)}`, 104, 850); }
+    x.strokeStyle = '#ddd'; x.setLineDash([8, 8]); x.beginPath(); x.moveTo(80, 940); x.lineTo(W - 80, 940); x.stroke(); x.setLineDash([]);
+    x.fillStyle = '#666'; x.font = font(500, 22);
+    [`${LOY.rate} pts por $1 en pedidos entregados y pagados.`, `Los puntos vencen a los ${LOY.days} días (FIFO).`, `Canje mínimo en factura: ${fmtNum(LOY.min)} pts.`].forEach((t, i) => x.fillText(t, 80, 990 + i * 36));
+    return k;
+  },
+  async shareImage(custId) {
+    const d = Loyalty.data(custId);
+    if (!d) return;
+    const blob = await new Promise(res => Loyalty.canvas(custId).toBlob(res, 'image/png'));
+    const name = `${fileSlug(d.biz)}-puntos-${fileSlug(d.c.name || d.c.phone)}.png`;
+    try {
+      const file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Tarjeta de puntos', text: Loyalty.text(custId) }); return; }
+    } catch (err) { if (err?.name === 'AbortError') return; }
+    download(blob, name);
+    toast('Imagen descargada: envíala por WhatsApp');
+  },
+  text(custId) {
+    const d = Loyalty.data(custId);
+    const { c, L } = d;
+    return [`*${d.biz}* · Tarjeta de puntos`, `${c.name || c.phone} · Nivel ${L.tier}`, `Puntos activos: *${fmtNum(L.active)}* (≈ ${fmtMoney(L.value)})`, L.soon ? `⚠ ${fmtNum(L.soon)} pts vencen el ${fmtDate(L.soonDate)}` : '', L.next ? `Te faltan ${fmtNum(Math.max(0, L.next.pts - L.active))} pts para: ${L.next.label}` : '', `Corte ${fmtDate(today())}`].filter(Boolean).join('\n');
+  },
+  open(custId) {
+    const d = Loyalty.data(custId);
+    if (!d) return toast('Esta venta no tiene cliente registrado', 'error');
+    Preview.open({ title: `Puntos · ${d.c.name || d.c.phone}`, html: Loyalty.html(custId), wa: () => openWa(waLink(d.c.phone || '', Loyalty.text(custId))), share: () => Loyalty.shareImage(custId) });
+    $('#docPreviewShare').textContent = 'Compartir imagen';
+    $('#docPreviewPrint').textContent = 'PDF';
+  }
+};
+// Checklist de conteo: HTML autocontenido para el repartidor/auditor (sin costos ni precios), funciona sin internet
+const CountSheet = {
+  items() {
+    return [...DB.products].filter(p => p.active !== false).sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'es', { numeric: true })).map(p => {
+      const lb = Catalog.lastBuy?.(p.id);
+      const upp = Number(lb?.unitsPerPack) || 0;
+      return { sku: p.sku, name: p.name, pack: upp > 1 ? `Empaque x${upp}` : '', expected: p.stockUnits, img: normalizeDriveImageUrl(p.photoUrl || p.imageRef || '') || '', ini: (p.name || '?')[0].toUpperCase() };
+    });
+  },
+  file() {
+    const date = today();
+    const biz = DB.config.businessName || 'Inventario';
+    const data = JSON.stringify({ biz, date, items: CountSheet.items(), brand: DB.config.primaryColor || '#414435' }).replace(/</g, '\\u003c');
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Conteo ${date}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f4f1;color:#111;font-variant-numeric:tabular-nums;padding-bottom:110px}
+header{position:sticky;top:0;z-index:2;background:var(--b);color:#fff;padding:14px 16px}header h1{margin:0;font-size:18px}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+.bar{height:6px;background:rgba(255,255,255,.25);border-radius:9px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#fff}
+main{padding:12px;display:grid;gap:12px;max-width:560px;margin:0 auto}
+.c{background:#fff;border-radius:16px;padding:14px;border:2px solid #e5e5e5}.c.ok{border-color:#16a34a;background:#f0fdf4}.c.bad{border-color:#dc2626;background:#fef2f2}
+.h{display:flex;gap:12px;align-items:center}.ph,.h img{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;background:#eee;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:24px;color:#666}
+.h b{display:block;font-size:17px}.h small{color:#666}.ex{margin:10px 0;font-size:15px}.ex b{font-size:28px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}.btns button{min-height:48px;border-radius:12px;border:2px solid #ddd;background:#fff;font-size:16px;font-weight:700}
+.c.ok .y{background:#16a34a;color:#fff;border-color:#16a34a}.c.bad .n{background:#dc2626;color:#fff;border-color:#dc2626}
+.real{display:none;margin-top:10px}.c.bad .real{display:block}.real input{width:100%;min-height:64px;font-size:32px;font-weight:800;text-align:center;border:2px solid #dc2626;border-radius:12px}
+footer{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ddd;padding:12px 12px calc(12px + env(safe-area-inset-bottom));display:grid;gap:8px}
+footer button{min-height:52px;border-radius:14px;border:0;background:#16a34a;color:#fff;font-size:17px;font-weight:800}footer .cp{background:#fff;color:#111;border:2px solid #ddd;min-height:44px;font-size:15px}
+#t{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 14px;border-radius:10px;display:none}
+</style></head><body><header><h1></h1><p id="st"></p><div class="bar"><i id="pg"></i></div></header><main id="m"></main>
+<footer><button id="wa">Enviar confirmación por WhatsApp</button><button class="cp" id="cp">Copiar resumen</button></footer><div id="t"></div>
+<script>
+const D=${data};document.documentElement.style.setProperty('--b',D.brand);
+const K='conteo_'+D.date;let S={};try{S=JSON.parse(localStorage.getItem(K)||'{}')}catch(e){}
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.querySelector('h1').textContent='Conteo · '+D.biz;
+function render(){document.getElementById('m').innerHTML=D.items.map((x,i)=>{const s=S[i]||{};return '<div class="c '+(s.v==='ok'?'ok':s.v==='bad'?'bad':'')+'" data-i="'+i+'"><div class="h">'+(x.img?'<img src="'+esc(x.img)+'" alt="" onerror="this.outerHTML=\\'<span class=ph>'+esc(x.ini)+'</span>\\'">':'<span class="ph">'+esc(x.ini)+'</span>')+'<div><b>'+esc(x.name)+'</b><small>'+esc(x.sku)+(x.pack?' · '+esc(x.pack):'')+'</small></div></div><p class="ex">Esperado (físico): <b>'+x.expected+'</b> uds</p><div class="btns"><button class="y" data-v="ok">✅ Sí coincide</button><button class="n" data-v="bad">❌ No coincide</button></div><label class="real">Cantidad real<input type="number" inputmode="numeric" min="0" step="1" data-r="'+i+'" value="'+(s.real??'')+'" placeholder="0"></label></div>'}).join('');stat()}
+function stat(){const n=D.items.length,d=Object.values(S).filter(s=>s.v==='ok'||(s.v==='bad'&&s.real!==''&&s.real!=null)).length;document.getElementById('st').textContent=D.date+' · '+d+' de '+n+' revisados';document.getElementById('pg').style.width=(n?d/n*100:0)+'%'}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(!b)return;const i=b.closest('[data-i]').dataset.i;S[i]={...(S[i]||{}),v:b.dataset.v};save();const c=b.closest('.c');c.className='c '+(b.dataset.v==='ok'?'ok':'bad');stat();if(b.dataset.v==='bad')c.querySelector('input').focus()});
+document.addEventListener('input',e=>{const i=e.target.dataset.r;if(i===undefined)return;S[i]={...(S[i]||{}),v:'bad',real:e.target.value};save();stat()});
+function text(){const L=['*'+D.biz+'* · Conteo '+D.date];let ok=0,bad=0,pend=0;D.items.forEach((x,i)=>{const s=S[i]||{};if(s.v==='ok'){ok++;L.push('✅ '+x.name+': OK ('+x.expected+')')}else if(s.v==='bad'&&s.real!==''&&s.real!=null){bad++;L.push('❌ '+x.name+': esperado '+x.expected+', real '+Number(s.real))}else{pend++;L.push('⏳ '+x.name+': sin revisar')}});L.splice(1,0,'Coinciden '+ok+' · Diferencias '+bad+' · Pendientes '+pend);return L.join('\\n')}
+function toast(m){const t=document.getElementById('t');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2200)}
+async function copy(){const t=text();try{await navigator.clipboard.writeText(t);toast('Resumen copiado')}catch(e){const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();document.execCommand('copy');a.remove();toast('Resumen copiado')}}
+document.getElementById('wa').onclick=()=>{const u='https://wa.me/?text='+encodeURIComponent(text());const w=window.open(u,'_blank');if(!w)location.href=u};
+document.getElementById('cp').onclick=copy;render();
+<\/script></body></html>`;
+  },
+  text() {
+    const it = CountSheet.items();
+    return [`*${DB.config.businessName || 'Inventario'}* · Conteo ${fmtDate(today())}`, 'Abre el archivo adjunto y marca cada producto (✅/❌).', ...it.map(x => `• ${x.name}${x.pack ? ` (${x.pack})` : ''}: esperado ${fmtNum(x.expected)}`)].join('\n');
+  },
+  async send() {
+    const name = `Conteo_${today()}.html`;
+    const blob = new Blob([CountSheet.file()], { type: 'text/html;charset=utf-8' });
+    const text = CountSheet.text();
+    try { await navigator.clipboard.writeText(text); } catch {}
+    try {
+      const file = new File([blob], name, { type: 'text/html' });
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name, text: 'Checklist de conteo: ábrelo y marca cada producto.' }); return toast('Checklist enviado · mensaje copiado'); }
+    } catch (err) { if (err?.name === 'AbortError') return; }
+    download(blob, name);
+    toast('Checklist descargado y mensaje copiado: adjúntalo en WhatsApp');
+    openWa(waLink('', text));
   }
 };
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
@@ -4196,6 +4428,8 @@ const Promos = {
     $('#promoTitle').textContent = `Promos · ${DB.products.find(p => p.id === productId).name}`;
     Promos.edit();
     Promos.renderList();
+    $('#loyNoPts').checked = Loyalty.noPoints(productId);
+    $('#loyPrice').value = Loyalty.price(productId) || '';
     $('#promoModal').showModal();
   },
   renderList() {
@@ -4282,6 +4516,8 @@ const Promos = {
 };
 
 $('#promoForm').addEventListener('submit', Promos.save);
+$('#loyNoPts').addEventListener('change', e => { Loyalty.setMap(Loyalty.NOPTS, Promos.productId, e.target.checked); toast(e.target.checked ? 'Sus promos no acumulan puntos' : 'Sus promos acumulan puntos'); });
+$('#loyPrice').addEventListener('change', e => { const v = Math.max(0, Math.floor(Number(e.target.value) || 0)); Loyalty.setMap(Loyalty.CAT, Promos.productId, v); toast(v ? `Canjeable por ${fmtNum(v)} pts` : 'Ya no es canjeable'); });
 $('#promoForm').addEventListener('input', Promos.limits);
 $('#promoList').addEventListener('click', e => {
   const d = e.target.dataset;
@@ -4299,6 +4535,7 @@ const Pos = {
     const product = Pos.product(line.productId);
     const promo = Promos.current(line.productId);
     const { qty } = line;
+    if (line.manualDiscType === 'canje') return { product, promo: null, gross: 0, promoDiscAmount: 0, manualDiscAmount: 0, net: 0, belowCost: false, bonus: true, canje: true, canjePts: Math.round(Number(line.manualDiscValue) || 0) * qty, bonusValue: round2(qty * product.listPrice) };
     if (line.manualDiscType === 'bonus' && can('edit_promos')) return { product, promo: null, gross: 0, promoDiscAmount: 0, manualDiscAmount: 0, net: 0, belowCost: false, bonus: true, bonusValue: round2(qty * product.listPrice) };
     const type = can('edit_promos') || line.fromRes ? line.manualDiscType : 'none';
     const promoOn = can('edit_promos') || line.fromRes ? line.promoOn : true;
@@ -4325,7 +4562,52 @@ const Pos = {
       Object.assign(c, { manualDiscAmount: round2(c.manualDiscAmount + d), net: round2(c.net - d), discType: 'amount', discValue: round2(c.manualDiscAmount + d) });
       c.belowCost = c.net / Pos.cart[i].qty < c.product.avgCostUnit - 1e-9;
     });
+    Pos.applyPoints(lines);
     return lines;
+  },
+  // Abono con puntos: valor 1 pt = $0.005, tope 15% del neto, mínimo 350 pts; se guarda como descuento «points» por línea
+  pointsUsed: 0,
+  applyPoints(lines) {
+    Pos.pointsUsed = 0;
+    const req = Math.floor(Number($('#saleForm').elements.usePoints?.value) || 0);
+    if (!(req >= LOY.min) || lines.some(c => c.bonus && !c.canje)) return;
+    const elig = lines.filter(c => !c.bonus && c.net > 0);
+    const base = round2(elig.reduce((t, c) => t + c.net, 0));
+    const value = Math.min(round2(req * LOY.ptValue), Loyalty.discCap(base));
+    if (!(value > 0)) return;
+    const pts = Math.round(value / LOY.ptValue);
+    let left = value, pl = pts;
+    elig.forEach((c, k) => {
+      const last = k === elig.length - 1;
+      const d = last ? round2(left) : round2(value * c.net / base);
+      const p = last ? pl : Math.round(d / LOY.ptValue);
+      left = round2(left - d); pl -= p;
+      Object.assign(c, { manualDiscAmount: round2(c.manualDiscAmount + d), net: round2(c.net - d), discType: 'points', discValue: p });
+    });
+    Pos.pointsUsed = pts;
+  },
+  loyaltyCheck() {
+    const canjePts = Pos.lines().reduce((t, c) => t + (c.canje ? c.canjePts : 0), 0);
+    const req = Math.floor(Number($('#saleForm').elements.usePoints?.value) || 0);
+    const need = canjePts + Pos.pointsUsed;
+    const id = Pos.matchedId;
+    if (!need && !req) return '';
+    if (!id || id.startsWith('new:')) return 'Para usar puntos elige un cliente registrado';
+    if (req && req < LOY.min) return `El canje en factura es desde ${fmtNum(LOY.min)} pts`;
+    if (req && Pos.cart.some(l => l.manualDiscType === 'bonus')) return 'El canje con puntos no se combina con bonificaciones';
+    const bal = Loyalty.ledger(id).active;
+    if (req > bal) return `Puntos insuficientes: pides ${fmtNum(req)} y el cliente tiene ${fmtNum(bal)}`;
+    if (need > bal) return `Puntos insuficientes: necesitas ${fmtNum(need)} y el cliente tiene ${fmtNum(bal)}`;
+    return '';
+  },
+  ptsInfo() {
+    const el = $('#ptsInfo');
+    if (!el) return;
+    const id = Pos.matchedId;
+    if (!id || id.startsWith('new:')) { el.textContent = 'Elige un cliente registrado para usar puntos.'; return; }
+    const L = Loyalty.ledger(id);
+    const canje = Pos.lines().reduce((t, c) => t + (c.canje ? c.canjePts : 0), 0);
+    el.textContent = `Saldo ${fmtNum(L.active)} pts${canje ? ` · canjes en el pedido ${fmtNum(canje)}` : ''}${Pos.pointsUsed ? ` · se aplican ${fmtNum(Pos.pointsUsed)} pts = −${fmtMoney(Pos.pointsUsed * LOY.ptValue)}` : ''} · mín. ${fmtNum(LOY.min)}, tope ${LOY.cap * 100}%`;
   },
   general(lines, type, v) {
     const elig = lines.filter(c => !c.promoDiscAmount && !c.manualDiscAmount && c.net > 0 && !Pos.excluded.has(c.product.sku));
@@ -4430,10 +4712,11 @@ const Pos = {
     const edit = can('edit_promos');
     $('#cart').innerHTML = Pos.cart.map((l, i) => {
       const { product: p, promo } = Pos.price(l);
-      const bonus = edit && l.manualDiscType === 'bonus';
-      const manual = edit && !['none', 'bonus'].includes(l.manualDiscType);
+      const canje = l.manualDiscType === 'canje';
+      const bonus = (edit && l.manualDiscType === 'bonus') || canje;
+      const manual = edit && !['none', 'bonus', 'canje'].includes(l.manualDiscType);
       return `<div class="line${bonus ? ' bonus' : ''}" data-id="${esc(p.id)}" data-i="${i}">
-        <div class="line-head"><span class="thumb">${thumb(p)}</span><span>${esc(p.name)}${bonus ? ' <span class="badge ok">BONIFICADO</span>' : ''}<small>${fmtMoney(p.listPrice)}/ud</small></span><strong data-out="net"></strong>
+        <div class="line-head"><span class="thumb">${thumb(p)}</span><span>${esc(p.name)}${canje ? ` <span class="badge promo">CANJE · ${fmtNum(Number(l.manualDiscValue) * l.qty)} pts</span>` : bonus ? ' <span class="badge ok">BONIFICADO</span>' : ''}<small>${fmtMoney(p.listPrice)}/ud</small></span><strong data-out="net"></strong>
           <button type="button" class="icon-btn" data-remove aria-label="Quitar ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
         <div class="line-ctl">
           <div class="stepper">
@@ -4441,10 +4724,10 @@ const Pos = {
             <input type="number" data-f="qty" value="${l.qty || ''}" min="1" max="${p.stockUnits}" step="1" inputmode="numeric" aria-label="Unidades">
             <button type="button" data-step="1" aria-label="Sumar unidad">+</button>
           </div>
-          ${edit ? `<select data-f="manualDiscType" aria-label="Descuento manual">
+          ${edit && !canje ? `<select data-f="manualDiscType" aria-label="Descuento manual">
             ${[['none', 'Sin desc.'], ['pct', 'Desc. %'], ['amount', 'Desc. $'], ['bonus', 'Bonificado']].map(([v, t]) => `<option value="${v}" ${l.manualDiscType === v ? 'selected' : ''}>${t}</option>`).join('')}
           </select>` : ''}
-          ${edit && !bonus && !Pos.cart.some(x => x.productId === l.productId && x.manualDiscType === 'bonus') ? '<button type="button" class="btn sm" data-bonus>+ Bonif.</button>' : ''}
+          ${edit && !bonus && !Pos.cart.some(x => x.productId === l.productId && ['bonus', 'canje'].includes(x.manualDiscType)) ? '<button type="button" class="btn sm" data-bonus>+ Bonif.</button>' : ''}
           ${manual ? `<input type="number" data-f="manualDiscValue" value="${esc(l.manualDiscValue)}" min="0" ${l.manualDiscType === 'pct' ? 'max="100"' : ''} step="0.01" inputmode="decimal" aria-label="Valor del descuento" placeholder="0">` : ''}
         </div>
         ${promo ? edit ? `<label class="check"><input type="checkbox" data-f="promoOn" ${l.promoOn ? 'checked' : ''}><span data-out="promo"></span></label>` : '<p class="check"><span data-out="promo"></span></p>' : ''}
@@ -4459,7 +4742,7 @@ const Pos = {
     Pos.cart.forEach((l, i) => {
       const c = Pos.price(l);
       const el = $$('#cart .line')[i];
-      $('[data-out=net]', el).textContent = c.bonus ? `${fmtMoney(0)} · bonif.` : fmtMoney(c.net);
+      $('[data-out=net]', el).textContent = c.canje ? `${fmtMoney(0)} · canje` : c.bonus ? `${fmtMoney(0)} · bonif.` : fmtMoney(c.net);
       const warn = $('[data-out=warn]', el);
       warn.hidden = !c.belowCost;
       warn.textContent = !c.belowCost ? '' : can('view_costs') ? `Neto ${fmtMoney(c.net / l.qty)}/ud, por debajo del costo ${fmtMoney(c.product.avgCostUnit)}/ud` : 'Precio por debajo del costo: avisa al administrador';
@@ -4492,7 +4775,8 @@ const Pos = {
       const pl = Pos.lines();
       $('#checkoutItems').innerHTML = Pos.cart.map((l, i) => `<div><dt>${fmtNum(l.qty)} × ${esc(pl[i].product.name)}${pl[i].bonus ? ' · BONIFICADO' : ''}</dt><dd>${fmtMoney(pl[i].net)}</dd></div>`).join('');
       const f2 = $('#saleForm').elements;
-      const nd = (f2.discType.value !== 'none' && Number(f2.discValue.value) > 0 ? 1 : 0) + (Number(f2.cascadePct.value) > 0 ? 1 : 0);
+      const nd = (f2.discType.value !== 'none' && Number(f2.discValue.value) > 0 ? 1 : 0) + (Number(f2.cascadePct.value) > 0 ? 1 : 0) + (Pos.pointsUsed ? 1 : 0);
+      Pos.ptsInfo();
       $('#ckDiscN').textContent = nd ? `${nd} activo${nd > 1 ? 's' : ''}` : '';
     }
     $('#cartBar').innerHTML = `<span>Ver pedido · ${fmtNum(units)} uds</span><span>${fmtMoney(t.total)}</span>`;
@@ -4505,7 +4789,7 @@ const Pos = {
       const p = Pos.product(l.productId);
       if (!Number.isInteger(l.qty) || l.qty < 1) return `Cantidad inválida en ${p.name}`;
       if (l.qty + Pos.other(l) > p.stockUnits) return `Solo hay ${fmtNum(p.stockUnits)} uds de ${p.name}`;
-      if (can('edit_promos') && !['none', 'bonus'].includes(l.manualDiscType)) {
+      if (can('edit_promos') && !['none', 'bonus', 'canje'].includes(l.manualDiscType)) {
         const v = Number(l.manualDiscValue);
         if (l.manualDiscValue === '' || !(v >= 0) || (l.manualDiscType === 'pct' && v > 100)) return `Descuento inválido en ${p.name}`;
       }
@@ -4582,7 +4866,7 @@ const Pos = {
   toggleBar() { $('#cartBar').hidden = !Pos.cart.length || Pos.ticketVisible; },
 
   add(id) {
-    const line = Pos.cart.find(l => l.productId === id && l.manualDiscType !== 'bonus');
+    const line = Pos.cart.find(l => l.productId === id && !['bonus', 'canje'].includes(l.manualDiscType));
     if (line) return Pos.step(line, 1);
     Pos.cart.push({ productId: id, qty: 1, promoOn: true, manualDiscType: 'none', manualDiscValue: '' });
     Pos.renderCart();
@@ -4617,7 +4901,9 @@ const Pos = {
       const p = Pos.product(i.productId);
       if (!p?.active || p.stockUnits < 1) return (short++, []);
       if (p.stockUnits < i.qty) short++;
-      return [{ productId: p.id, qty: Math.min(i.qty, p.stockUnits), promoOn: !i.manualDiscType || i.manualDiscType === 'none', manualDiscType: i.manualDiscType || 'none', manualDiscValue: i.manualDiscValue ? String(i.manualDiscValue) : '' }];
+      if (i.manualDiscType === 'canje') return [];
+      const mt = i.manualDiscType === 'points' ? 'none' : i.manualDiscType || 'none';
+      return [{ productId: p.id, qty: Math.min(i.qty, p.stockUnits), promoOn: mt === 'none', manualDiscType: mt, manualDiscValue: mt !== 'none' && i.manualDiscValue ? String(i.manualDiscValue) : '' }];
     });
     ['phone', 'address'].forEach(k => { f[k].value = s[k] ?? ''; });
     f.name.value = s.customerName;
@@ -4884,6 +5170,8 @@ const Pos = {
     if (cash.received > 0 && f.payAmount.value.trim() === '') f.payAmount.value = cash.due.toFixed(2);
     if (DB.sales.some(s => s.clientTxId === Pos.txId)) return toast('Esta venta ya fue registrada', 'error');
     // «Registrar Pago / Facturar» sin monto = liquidar el total; «Guardar Precuenta» deja la cuenta abierta (pago 0)
+    const le = Pos.loyaltyCheck();
+    if (le) { Pos.checkoutLock = false; $('#ckDisc').open = true; return toast(le, 'error'); }
     // Primer toque de «Facturar / Cobrar»: despliega el cobro en vez de guardar
     if (!Pos.precuenta && $('#payBlock').hidden) { Pos.showPay(); return; }
     if (Pos.precuenta) { f.payAmount.value = '0'; f.cashReceived.value = ''; }
@@ -4941,7 +5229,7 @@ const Pos = {
       return {
         id: uid(), saleId: sale.id, productId: l.productId, name: c.product.name, qty: l.qty, listPriceAtSale: c.product.listPrice,
         promotionId: c.promoDiscAmount ? c.promo.id : '', promoDiscAmount: c.promoDiscAmount,
-        manualDiscType: c.bonus ? 'bonus' : c.manualDiscAmount ? c.discType : 'none', manualDiscValue: c.manualDiscAmount ? c.discValue : 0, manualDiscAmount: c.manualDiscAmount,
+        manualDiscType: c.canje ? 'canje' : c.bonus ? 'bonus' : c.manualDiscAmount ? c.discType : 'none', manualDiscValue: c.canje ? Math.round(Number(Pos.cart[i].manualDiscValue) || 0) : c.manualDiscAmount ? c.discValue : 0, manualDiscAmount: c.manualDiscAmount,
         lineTotal: c.net, unitCostAtSale: c.product.avgCostUnit
       };
     });
@@ -4968,6 +5256,7 @@ const Pos = {
     Pos.cart = [];
     Pos.res = null;
     Pos.excluded = new Set();
+    if ($('#saleForm').elements.usePoints) $('#saleForm').elements.usePoints.value = '';
     const method = f.payMethod.value;
     $('#saleForm').reset();
     Phone.fill($('#saleForm').elements);
@@ -5372,7 +5661,8 @@ const renderReceipt = d => {
     `Cliente: ${d.customerName}`,
     `Entrega: ${Addr.pretty(d.address)}`,
     '',
-    ...d.items.map(i => `• ${i.qty} × ${i.name}: ${i.bonus ? `BONIFICADO (${fmtMoney(0)})` : fmtMoney(i.total)}`),
+    ...d.items.map(i => `• ${i.qty} × ${i.name}: ${i.canje ? `CANJE ${fmtNum(i.pts)} pts (${fmtMoney(0)})` : i.bonus ? `BONIFICADO (${fmtMoney(0)})` : fmtMoney(i.total)}`),
+    d.pointsUsed ? `Puntos canjeados: ${fmtNum(d.pointsUsed)} pts` : false,
     '',
     d.savings > 0 ? (isRes || /excl\./.test(d.discLabel ?? '') ? `${d.discLabel ?? 'Descuento'}: −${fmtMoney(d.savings)}` : `Ahorro incluido: ${fmtMoney(d.savings)}`) : false,
     d.fee !== null ? `Envío (${d.deliveryName}): ${fmtMoney(d.fee)}` : false,
@@ -5392,7 +5682,7 @@ const renderReceipt = d => {
     <div class="kpis"><div><small>${isRes ? 'Total estimado' : 'Total'}</small><strong>${fmtMoney(d.total)}</strong></div><div><small>${isRes ? 'Anticipo' : 'Pagado'}</small><strong>${fmtMoney(d.paid)}</strong></div><div><small>${isRes ? 'Saldo pendiente' : 'Saldo'}</small><strong>${fmtMoney(d.balance)}</strong></div></div>
     <table class="items"><colgroup><col class="c-desc"><col class="c-qty"><col class="c-price"><col class="c-sub"></colgroup>
       <thead><tr><th>Descripción</th><th class="c">Cant.</th><th class="r">Precio</th><th class="r">Subtotal</th></tr></thead>
-      <tbody>${d.items.map(i => `<tr><td class="wrap">${esc(i.name)}${i.bonus ? ' <b>BONIFICADO</b>' : ''}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${i.bonus ? fmtMoney(0) : fmtMoney(i.price)}</td><td class="r">${fmtMoney(i.bonus ? 0 : i.total)}</td></tr>`).join('')}</tbody></table>
+      <tbody>${d.items.map(i => `<tr><td class="wrap">${esc(i.name)}${i.canje ? ` <b>CANJE ${fmtNum(i.pts)} pts</b>` : i.bonus ? ' <b>BONIFICADO</b>' : ''}</td><td class="c">${fmtNum(i.qty)}</td><td class="r">${i.bonus ? fmtMoney(0) : fmtMoney(i.price)}</td><td class="r">${fmtMoney(i.bonus ? 0 : i.total)}</td></tr>`).join('')}</tbody></table>
     <table class="tot"><tbody>
       <tr><td>Subtotal</td><td class="r">${fmtMoney(d.subtotal)}</td></tr>
       ${d.savings > 0 ? `<tr><td>${esc(d.discLabel ?? 'Descuentos')}</td><td class="r">−${fmtMoney(d.savings)}</td></tr>` : ''}
@@ -5418,7 +5708,8 @@ const buildSaleReceipt = saleId => {
   return renderReceipt({
     docType: saleDoc(s), folio: Sales.number(s), date: s.date, customerName: s.customerName, phone: s.phone,
     address: s.address || (fee > 0 ? 'Por confirmar' : 'Retiro en tienda'),
-    items: DB.sale_items.filter(i => i.saleId === saleId).map(i => ({ name: i.name, qty: i.qty, price: i.listPriceAtSale, total: i.lineTotal, bonus: isBonus(i) })),
+    items: DB.sale_items.filter(i => i.saleId === saleId).map(i => ({ name: i.name, qty: i.qty, price: i.listPriceAtSale, total: i.lineTotal, bonus: isBonus(i), canje: isCanje(i), pts: isCanje(i) ? Math.round(Number(i.manualDiscValue) || 0) : 0 })),
+    pointsUsed: Loyalty.redeemOf(s),
     subtotal: s.subtotal, savings: round2((Number(s.promoDiscAmount) || 0) + (Number(s.manualDiscAmount) || 0)), fee, deliveryName,
     discLabel: SkuExclude.label('Descuentos', (/excl\. SKUs: ([^·]+)/.exec(DB.audit_log.find(a => a.entityId === s.id && /excl\. SKUs/.test(String(a.summary)))?.summary ?? '')?.[1] ?? '').split(',').map(x => x.trim()).filter(Boolean)),
     total: s.total, paid: s.paidTotal, balance: s.balanceDue, cashReceived: s.cashReceived, changeDue: s.changeDue,
@@ -5450,6 +5741,8 @@ const Preview = {
   open(ctx) {
     Preview.ctx = ctx;
     $('#docPreviewTitle').textContent = ctx.title;
+    $('#docPreviewShare').textContent = 'Guardar / compartir';
+    $('#docPreviewPrint').textContent = 'Imprimir / PDF';
     $('#docPreviewBody').innerHTML = ctx.html;
     Logo.settle($('#docPreviewBody'), 4000);
     $('#docPreviewWa').hidden = !ctx.wa;
@@ -5662,7 +5955,7 @@ const Sales = {
       ${can('manage') ? `<p class="sync-note no-print">${s.syncStatus === 'synced' ? 'Sincronizada con Google Sheets' : DB.config.scriptUrl ? 'Pendiente de sincronizar' : 'Guardada solo en este dispositivo'} · Tx ${esc(s.clientTxId)}</p>` : ''}
       ${open ? '' : `<p class="alert">Anulada el ${fmtDate(s.voidedAt.slice(0, 10))}: ${esc(s.voidReason)}. El stock fue devuelto.${s.paidTotal > 0 ? ` Se habían cobrado ${fmtMoney(s.paidTotal)}; la devolución al cliente se gestiona aparte.` : ''}</p>`}
       <dl class="summary">
-        ${DB.sale_items.filter(i => i.saleId === s.id).map(i => `<div><dt>${fmtNum(i.qty)} × ${esc(i.name)}${isBonus(i) ? ' <span class="badge ok">BONIFICADO</span>' : ''}</dt><dd>${isBonus(i) ? fmtMoney(0) : fmtMoney(i.qty * i.listPriceAtSale)}</dd></div>`).join('')}
+        ${DB.sale_items.filter(i => i.saleId === s.id).map(i => `<div><dt>${fmtNum(i.qty)} × ${esc(i.name)}${isCanje(i) ? ` <span class="badge promo">CANJE ${fmtNum(i.manualDiscValue)} pts</span>` : isBonus(i) ? ' <span class="badge ok">BONIFICADO</span>' : ''}</dt><dd>${isBonus(i) ? fmtMoney(0) : fmtMoney(i.qty * i.listPriceAtSale)}</dd></div>`).join('')}
       </dl>
       ${ts.units && can('view_costs') ? `<dl class="summary no-print"><div><dt>Descuento al cliente (bonificación) · ${fmtNum(ts.units)} uds</dt><dd>${fmtMoney(ts.value)}</dd></div><div><dt>Trade spend (costo interno, no suma a la venta)</dt><dd class="neg">${fmtMoney(ts.cost)}</dd></div></dl>` : ''}
       <dl class="summary">
@@ -5677,6 +5970,7 @@ const Sales = {
         <button type="button" class="btn" id="printSale">PDF / Imprimir</button>
         <button type="button" class="btn" id="printTicket">Ticket</button>
         ${live(s) ? '<button type="button" class="btn" id="saleAccount">Enviar cuenta</button>' : ''}
+        ${s.customerId && DB.customers.some(c => c.id === s.customerId) ? '<button type="button" class="btn" id="salePoints">Compartir puntaje</button>' : ''}
         <button type="button" class="btn" id="saveReceipt">Compartir / guardar</button>
         ${!can('void_sale') ? '' : open ? '<button type="button" class="btn danger" id="voidSale">Anular factura</button>' : '<button type="button" class="btn" id="redoSale">Rehacer en POS</button>'}
       </div>
@@ -5946,6 +6240,7 @@ $('#saleDetail').addEventListener('click', e => {
     if (s) Account.open({ amount: s.balanceDue > 0 ? s.balanceDue : s.total, ref: `Factura ${Sales.number(s)}`, customer: s.customerName, phone: s.phone, saleId: s.id });
   }
   if (e.target.id === 'saveReceipt') Receipt.save(Sales.id);
+  if (e.target.id === 'salePoints') { const s = DB.sales.find(x => x.id === Sales.id); if (s) Loyalty.open(s.customerId); }
 });
 $('#saleDetail').addEventListener('submit', e => { if (e.target.id === 'saleNoteForm') Sales.addNote(e); });
 $('#saleDetail').addEventListener('change', e => {
@@ -6515,7 +6810,17 @@ const Customers = {
     const [cg, cd] = [its.reduce((t, i) => t + itemGross(i), 0), its.reduce((t, i) => t + itemDisc(i), 0)];
     $('#custDetail').innerHTML = `<header><div><strong>${esc(c.name || 'Sin nombre')}</strong><br><small>${esc(c.phone || '')} · ${esc(c.address || 'Sin dirección')}</small><br><small>${fmtNum(sales.length)} pedidos · ${fmtNum(units)} uds · ${fmtMoney(tot)} · ticket ${fmtMoney(sales.length ? tot / sales.length : 0)}</small>${(ts.units || cd) && can('view_costs') ? `<br><small>Venta bruta ${fmtMoney(cg)} · descuento ${fmtMoney(cd)} + bonis costo ${fmtMoney(ts.cost)}${ts.units ? ` (${fmtNum(ts.units)} uds bonificadas)` : ''} = trade spend ${fmtMoney(cd + ts.cost)} · ${(tsRatio(cg, cd, ts.cost) * 100).toFixed(1)}% de venta bruta</small>` : ''}</div>
       <div class="btn-row"><button type="button" class="btn primary" data-cust-pos>Usar en POS</button><button type="button" class="btn" data-cust-copy>Copiar</button><button type="button" class="btn" data-cust-export>Exportar</button></div></header>
+      ${Customers.loyalty(c)}
       ${sales.length ? `<div class="table-wrap"><table class="table compact report-table"><thead><tr><th>Folio</th><th>Fecha</th><th class="num">Uds</th><th class="num">Total</th><th class="num">Saldo</th><th>Estado</th></tr></thead><tbody>${sales.map(s => `<tr data-sale-open="${esc(s.id)}"><td>${esc(Sales.number(s))}</td><td>${fmtDate(s.date)}</td><td class="num">${fmtNum(DB.sale_items.filter(i => i.saleId === s.id).reduce((u, i) => u + (Number(i.qty) || 0), 0))}</td><td class="num">${fmtMoney(s.total)}</td><td class="num">${fmtMoney(s.balanceDue)}</td><td>${esc(STATUS[s.status] ?? s.status)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sync-note">Sin compras en este periodo.</p>'}`;
+  },
+  loyalty(c) {
+    const L = Loyalty.ledger(c.id);
+    const cat = Loyalty.catalog();
+    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel ${esc(L.tier)}</strong><button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></div>
+      <div class="loy-kpis"><div><span>Activos (FIFO)</span><b>${fmtNum(L.active)}</b></div><div><span>Valor</span><b>${fmtMoney(L.value)}</b></div>${L.soon ? `<div class="warn"><span>Por vencer</span><b>${fmtNum(L.soon)}</b></div>` : `<div><span>Ganados 90 d</span><b>${fmtNum(L.earned90)}</b></div>`}</div>
+      ${cat.length ? `<details><summary>Catálogo de canje (${fmtNum(cat.length)})</summary>${cat.map(x => `<div class="loy-row"><span>${esc(x.p.name)} <small>${esc(x.p.sku)}</small></span><small>${fmtNum(x.pts)} pts</small><button type="button" class="btn sm" data-loy-redeem="${esc(x.p.id)}"${x.pts > L.active || x.p.stockUnits < 1 ? ' disabled' : ''}>Canjear</button></div>`).join('')}</details>` : '<small class="sync-note">Sin premios en el catálogo. Configúralos en Promos de cada producto.</small>'}
+      <details><summary>Movimientos (${fmtNum(L.moves.length)})</summary>${L.moves.slice(0, 30).map(m => `<div class="loy-row"><small>${esc(fmtDate(m.date))}</small><span>${Loyalty.moveLabel(m)} · ${esc(m.ref || '')}</span><b>${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</b></div>`).join('') || '<small>Sin movimientos.</small>'}</details>
+    </section>`;
   },
   edit(id) {
     if (!guard('sell')) return;
@@ -6603,6 +6908,14 @@ $('#custModal').addEventListener('click', e => {
   if (!c) return;
   if (e.target.closest('[data-cust-copy]')) return Customers.copy(c);
   if (e.target.closest('[data-cust-export]')) return Customers.export(c);
+  if (e.target.closest('[data-loy-card]')) return Loyalty.open(c.id);
+  const rd = e.target.closest('[data-loy-redeem]')?.dataset.loyRedeem;
+  if (rd) {
+    $('#custModal').close(); showTab('pos'); Pos.pickCustomer(c.id);
+    Pos.cart.push({ productId: rd, qty: 1, promoOn: false, manualDiscType: 'canje', manualDiscValue: String(Loyalty.price(rd)) });
+    Pos.renderCart();
+    return toast(`Canje agregado al pedido: ${Pos.product(rd)?.name} (${fmtNum(Loyalty.price(rd))} pts)`);
+  }
   if (e.target.closest('[data-cust-pos]')) { $('#custModal').close(); showTab('pos'); Pos.pickCustomer(c.id); $('#posCustomer').scrollIntoView({ block: 'start' }); return; }
   const so = e.target.closest('[data-sale-open]');
   if (so) { $('#custModal').close(); Sales.open(so.dataset.saleOpen); }
@@ -7103,6 +7416,7 @@ $('#pmNew').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preven
 $('#pmList').addEventListener('change', e => { const i = e.target.dataset.pmOn; if (i !== undefined) PayM.toggle(Number(i), e.target.checked); });
 $('#pmList').addEventListener('click', e => { const i = e.target.closest('[data-pm-del]')?.dataset.pmDel; if (i !== undefined) PayM.del(Number(i)); });
 $('#invPdf').addEventListener('click', InvPdf.open);
+$('#invCount').addEventListener('click', CountSheet.send);
 $('#buyTabs').addEventListener('click', e => { const t = e.target.closest('[data-buytab]')?.dataset.buytab; if (t) { DashBuy.tab = t; DashBuy.render(); } });
 $('#buyGrain').addEventListener('change', DashBuy.render);
 $('#buyCsv').addEventListener('click', DashBuy.csv);
