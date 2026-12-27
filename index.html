@@ -266,6 +266,35 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 .pm-list .pm{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--line)}
 .pm-list .pm span{flex:1;min-width:0}
 .pm-list .pm.off span{color:var(--muted);text-decoration:line-through}
+.exp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.exp-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px;align-items:center;min-height:44px;border-bottom:1px solid var(--line);font-size:.9rem;font-variant-numeric:tabular-nums}
+.exp-row small{color:var(--muted)}
+.exp-row .trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-body{font-variant-numeric:tabular-nums}
+.pl-body,#expForm{display:block!important}
+.pl-body>*+*,#expForm>*+*{margin-top:12px}
+.pl-body>*,#expForm>*{flex-shrink:0}
+#expForm>.btn{width:100%;min-height:44px}
+#expMonth{min-height:40px}
+.pl-wf{display:grid;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.pl-wf div{display:flex;justify-content:space-between;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.pl-wf div:last-child{border-bottom:0}
+.pl-wf .sub{background:var(--surface-2,#f6f6f3);font-weight:700}
+.pl-wf .tot{background:var(--brand-primary,#222);color:#fff;font-weight:800;font-size:1.05rem}
+.pl-wf .neg{color:var(--bad,#b91c1c)}
+.pl-wf .tot .neg{color:#fecaca}
+.pl-wf small{display:block;color:var(--muted);font-weight:400;font-size:.75rem}
+.pl-wf .tot small{color:#e5e5e5}
+.pl-h{margin:14px 0 6px;font-size:.95rem}
+.pl-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.pl-cards .card{padding:12px;border:1px solid var(--line);border-radius:12px}
+.pl-cards span{display:block;font-size:.8rem;color:var(--muted)}
+.pl-cards strong{font-size:1.2rem}
+.pl-cards small{display:block;color:var(--muted);margin-top:4px}
+#payBlock{display:grid;gap:12px}
+#payBlock[hidden]{display:none}
+.pay-hint{color:var(--bad,#b91c1c);font-weight:600}
+.quick-pay button:disabled{opacity:.45;cursor:not-allowed;text-decoration:line-through}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -972,6 +1001,8 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div class="page-head">
       <h1>Tablero</h1>
       <div class="actions">
+        <button type="button" class="btn admin-only" id="openExpenses">Gastos</button>
+        <button type="button" class="btn admin-only" id="openPL">Ver P&amp;L</button>
         <button type="button" class="btn" id="printDashboard">Imprimir / PDF</button>
         <button type="button" class="btn" id="exportDashboard">Exportar</button>
         <button type="button" class="btn primary" id="openFullSales">Ventas completas</button>
@@ -1084,12 +1115,17 @@ tr.void td:not(:last-child){text-decoration:line-through}
         </div>
         <small>Los envíos se guardan al momento y quedan en la bitácora.</small>
         <label class="field">Prefijo telefónico por defecto<select name="defaultPhonePrefix" class="prefix"></select><small>Escribe solo el número local; WhatsApp usa este prefijo.</small></label>
-        <fieldset class="pm-box"><legend>Métodos de pago</legend>
+      </div>
+    </details>
+    <details class="card history" id="pmSection">
+      <summary>Métodos de pago <span class="badge" id="pmCount"></span></summary>
+      <div class="card-body">
+        <div class="pm-box">
           <div id="pmList" class="pm-list"></div>
           <div class="fee-row"><label class="field">Nuevo método<input id="pmNew" maxlength="30" autocomplete="off" placeholder="Ej. Tarjeta, Bitcoin"></label><button type="button" class="btn" id="pmAdd">Agregar</button></div>
           <small>Se guardan en este dispositivo al momento. «Guardar configuración» los comparte con el Sheet (solo los activos).</small>
           <textarea name="paymentMethods" rows="1" hidden></textarea>
-        </fieldset>
+        </div>
       </div>
     </details>
     <details class="card history">
@@ -1274,12 +1310,14 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <div class="card-body">
           <div class="pair one-col">
             <label class="field">Fecha de venta<input type="date" name="saleDate" required></label>
-            <label class="field">Fecha de pago<input type="date" name="payDate"></label>
           </div>
           <div class="pair one-col">
             <label class="field">Estado<select name="status"><option value="pending">Pendiente</option><option value="delivered">Entregado</option></select></label>
           </div>
           <div class="res-note" id="resNote" hidden></div>
+          <div id="payBlock" hidden>
+          <p class="sync-note pay-hint" id="creditNote" hidden></p>
+          <label class="field">Fecha de pago<input type="date" name="payDate"></label>
           <div class="quick-pay" id="quickPay" role="group" aria-label="Cobro rápido">
             <button type="button" data-quick="cash">Efectivo exacto</button>
             <button type="button" data-quick="transfer" lang="es">Transferencia</button>
@@ -1302,6 +1340,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
               <button type="button" data-cash="20">+$20</button>
             </div>
           </div>
+          </div>
         </div>
       </details>
     </div>
@@ -1309,7 +1348,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <dl class="summary" id="checkoutTotals"></dl>
       <div class="foot-btns">
         <button type="button" class="btn" id="savePrecuenta"><span class="hide-sm">Guardar </span>Precuenta</button>
-        <button class="btn primary" id="saleSubmit"><span class="hide-sm">Registrar Pago / </span>Facturar</button>
+        <button class="btn primary" id="saleSubmit">Facturar / Cobrar</button>
       </div>
     </div>
   </form>
@@ -1372,6 +1411,38 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
 </dialog>
 
+<dialog class="modal drawer" id="expModal" aria-labelledby="expTitle">
+  <div class="modal-head">
+    <h2 id="expTitle">Gastos (OPEX)</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <form class="modal-body" id="expForm" novalidate>
+    <div class="pair">
+      <label class="field">Fecha<input type="date" name="date" required></label>
+      <label class="field">Monto<input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
+    </div>
+    <label class="field">Categoría<select name="category"></select></label>
+    <label class="field">Nota (opcional)<input name="note" maxlength="120" autocomplete="off"></label>
+    <button class="btn primary">Registrar gasto</button>
+    <div class="exp-head"><strong>Gastos del mes</strong><select id="expMonth" aria-label="Mes"></select></div>
+    <div id="expList"></div>
+  </form>
+</dialog>
+<dialog class="modal drawer" id="plModal" aria-labelledby="plTitle">
+  <div class="modal-head">
+    <h2 id="plTitle">P&amp;L mensual <span class="badge">Solo lectura</span></h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body pl-body">
+    <label class="field">Mes<select id="plMonth"></select></label>
+    <div id="plWaterfall"></div>
+    <p class="sync-note" id="plCoverage" hidden></p>
+    <h3 class="pl-h">Comparativa últimos 6 meses</h3>
+    <div class="table-wrap"><table class="table compact dash-tbl" id="plCompare"></table></div>
+    <h3 class="pl-h">Fuera del P&amp;L</h3>
+    <div class="pl-cards" id="plBalances"></div>
+  </div>
+</dialog>
 <dialog class="modal" id="syncErrModal" aria-labelledby="syncErrTitle">
   <div class="modal-head">
     <h2 id="syncErrTitle">Error de sincronización</h2>
@@ -1434,6 +1505,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <input type="hidden" name="address"><div class="addr" data-addr></div>
       <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
       <label class="field">Envío habitual<select name="defaultShippingId"></select><small>Se aplica solo al elegir este cliente en el POS.</small></label>
+      <label class="check"><input type="checkbox" name="creditAllowed" checked> Permitir crédito (facturar dejando saldo)</label>
       <p class="sync-note" id="editCustLegacy" hidden></p>
     </div>
     <div class="modal-foot doc-actions"><button class="btn primary" id="editCustSave">Guardar cambios</button></div>
@@ -1452,6 +1524,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <input type="hidden" name="address"><div class="addr" data-addr></div>
       <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
       <label class="field">Envío habitual<select name="defaultShippingId"></select><small>Se aplica solo al elegir este cliente en el POS.</small></label>
+      <label class="check"><input type="checkbox" name="creditAllowed" checked> Permitir crédito (facturar dejando saldo)</label>
     </div>
     <div class="modal-foot doc-actions"><button class="btn primary" id="newCustSave">Guardar cliente</button></div>
   </form>
@@ -1901,7 +1974,7 @@ if (!HAS_POPOVER && $('#toast')) $('#toast').hidden = true;
 /* ===== Estado ===== */
 const STORAGE_KEY = 'cervecheros_db';
 const SCHEMA_VERSION = 14;
-const COLLECTIONS = ['products', 'purchases', 'customers', 'sales', 'payments', 'commission_settlements', 'promotions', 'sale_items', 'audit_log', 'stock_adjustments', 'sync_queue', 'users', 'loans', 'loan_payments', 'reservations'];
+const COLLECTIONS = ['products', 'purchases', 'customers', 'sales', 'payments', 'commission_settlements', 'promotions', 'sale_items', 'audit_log', 'stock_adjustments', 'sync_queue', 'users', 'loans', 'loan_payments', 'reservations', 'expenses'];
 
 const SHEET_SCHEMA = Object.freeze({
   config: ['key', 'value'],
@@ -1911,6 +1984,7 @@ const SHEET_SCHEMA = Object.freeze({
   promotions: ['id', 'productId', 'type', 'minUnits', 'value', 'active', 'startDate', 'endDate'],
   delivery_methods: ['id', 'name', 'fee', 'active', 'isDefault'],
   loans: ['id', 'code', 'direction', 'counterparty', 'phone', 'startDate', 'firstDueDate', 'frequency', 'installments', 'principal', 'primaInicial', 'capitalOriginal', 'interestMode', 'interestValue', 'interesTotal', 'totalPactado', 'cuotaBase', 'cuotaFinal', 'paidTotal', 'balance', 'status', 'settledAt', 'voidedAt', 'voidReason', 'note', 'createdAt', 'updatedAt', 'clientTxId', 'syncStatus', 'operatorUserId', 'operatorName'],
+  expenses: ['id', 'date', 'category', 'amount', 'note', 'createdAt', 'updatedAt', 'clientTxId', 'syncStatus', 'operatorUserId', 'operatorName'],
   reservations: ['id', 'code', 'devicePrefix', 'customerId', 'customerName', 'phone', 'address', 'deliveryDate', 'items', 'estTotal', 'deposit', 'depositMethod', 'status', 'saleId', 'notes', 'createdAt', 'updatedAt', 'clientTxId', 'syncStatus', 'operatorUserId', 'operatorName'],
   loan_payments: ['id', 'refId', 'paidAt', 'amount', 'walletRef', 'reference', 'note', 'createdAt', 'updatedAt', 'clientTxId', 'operatorUserId', 'operatorName'],
   customers: ['id', 'name', 'phone', 'address', 'notes', 'updatedAt'],
@@ -2282,7 +2356,7 @@ const ApiBridge = {
   batch(ops) {
     return this.post(DB.config.scriptUrl, { action: 'batch', ops }, 25000, true);
   },
-  WRITE_PERMS: { loans: 'manage_loans', loan_payments: 'manage_loans', purchases: 'edit_catalog', stock_adjustments: 'edit_catalog', promotions: 'edit_promos', commission_settlements: 'settle_comm', config: 'edit_config' },
+  WRITE_PERMS: { loans: 'manage_loans', loan_payments: 'manage_loans', purchases: 'edit_catalog', stock_adjustments: 'edit_catalog', promotions: 'edit_promos', commission_settlements: 'settle_comm', config: 'edit_config', expenses: 'view_costs' },
   async post(url, body, timeout, allowErrors) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
@@ -2458,9 +2532,9 @@ const Sync = {
     }
   },
   quarantine: (() => { try { return JSON.parse(read(LS, 'cervecheros_quarantine')) ?? []; } catch { return []; } })(),
-  OPTIONAL: ['reservations'],
+  OPTIONAL: ['reservations', 'expenses'],
   unpark() { DB.sync_queue.forEach(e => { delete e.parked; }); },
-  PULL_TABLES: ['users', 'delivery_methods', 'products', 'customers', 'sales', 'sale_items', 'commission_settlements', 'stock_adjustments', 'loans', 'loan_payments', 'reservations', 'audit_log', 'purchases', 'payments', 'promotions'],
+  PULL_TABLES: ['users', 'delivery_methods', 'products', 'customers', 'sales', 'sale_items', 'commission_settlements', 'stock_adjustments', 'loans', 'loan_payments', 'reservations', 'audit_log', 'purchases', 'payments', 'promotions', 'expenses'],
   // Lectura multi-dispositivo: fusiona sin pisar lo que sigue en pending_sync
   async pull() {
     if (!DB.config.scriptUrl || !navigator.onLine || Sync.pulling) return false;
@@ -2509,7 +2583,7 @@ const Sync = {
         remote.forEach(m => { if (!pending.has(`delivery_methods:${m.id}`)) local.set(m.id, { ...local.get(m.id), ...m, fee: money(String(m.fee ?? '').replace(/[$,\s]/g, '')) }); });
         next.config.deliveryMethods = [...local.values()];
       }
-      Sync.PULL_TABLES.filter(t => t !== 'delivery_methods' && (t !== 'reservations' || Array.isArray(tables[t]))).forEach(t => {
+      Sync.PULL_TABLES.filter(t => t !== 'delivery_methods' && (!Sync.OPTIONAL.includes(t) || Array.isArray(tables[t]))).forEach(t => {
         const remote = (Array.isArray(tables[t]) ? tables[t] : []).map(camelRow).filter(x => x.id);
         const byId = new Map(next[t].map(x => [x.id, x]));
         const seen = new Set();
@@ -2577,7 +2651,10 @@ const Sync = {
     await Sync.pull();
     await Sync.flush();
     if (Sync.lastError) return SyncErr.show(Sync.lastError);
-    const parked = DB.sync_queue.filter(e => e.parked);
+    // Gastos: si el Code.gs aún no tiene la hoja «expenses», quedan guardados en el dispositivo sin alarmar
+    const parkedExp = DB.sync_queue.filter(e => e.parked && e.entity === 'expenses');
+    const parked = DB.sync_queue.filter(e => e.parked && e.entity !== 'expenses');
+    if (!parked.length && parkedExp.length && DB.sync_queue.length === parkedExp.length) return toast(`Todo sincronizado · ${fmtNum(parkedExp.length)} gasto(s) solo en este dispositivo hasta habilitar la hoja «expenses» en Code.gs`);
     if (parked.length) return SyncErr.show(`el Sheet publicado no acepta ${fmtNum(parked.length)} cambio(s) — ${[...new Set(parked.map(e => e.entity))].join(', ')}: hoja no permitida en el Code.gs publicado. Publica Code.gs v17 como «Nueva versión» en la MISMA implementación (Gestionar implementaciones → lápiz) y vuelve a sincronizar`);
     const byEnt = Object.entries(DB.sync_queue.reduce((m, e) => ((m[e.entity] = (m[e.entity] || 0) + 1), m), {})).map(([k, n]) => `${k}: ${n}`).join(', ');
     toast(DB.sync_queue.length ? `${fmtNum(DB.sync_queue.length)} cambios siguen pendientes (${byEnt})` : 'Todo sincronizado');
@@ -3210,6 +3287,7 @@ const PayM = {
     $('#pmList').innerHTML = l.map((x, i) => `<div class="pm${x.active === false ? ' off' : ''}"><span>${esc(x.name)}${x.base ? ' <small>(base)</small>' : ''}</span><label class="check"><input type="checkbox" data-pm-on="${i}"${x.active === false ? '' : ' checked'}> Activo</label>${x.base ? '' : `<button type="button" class="btn sm danger" data-pm-del="${i}">Eliminar</button>`}</div>`).join('');
     const f = $('#configForm')?.elements;
     if (f?.paymentMethods) f.paymentMethods.value = PayM.active().join(', ');
+    if ($('#pmCount')) $('#pmCount').textContent = `${l.filter(x => x.active !== false).length} activos`;
   },
   add() {
     const n = $('#pmNew').value.trim().replace(/\s+/g, ' ');
@@ -3235,6 +3313,13 @@ const PayM = {
     toast(`Método «${x.name}» eliminado (las ventas guardadas no cambian)`);
   }
 };
+// Crédito por cliente (local: pos_customer_credit_v1 → { [customerId]: false }). Por defecto permitido.
+const CustCredit = {
+  KEY: 'pos_customer_credit_v1',
+  all() { try { return JSON.parse(read(LS, CustCredit.KEY) || '{}') || {}; } catch { return {}; } },
+  allowed: id => !id || String(id).startsWith('new:') || CustCredit.all()[id] !== false,
+  set(id, on) { const m = CustCredit.all(); on ? delete m[id] : (m[id] = false); store(LS, CustCredit.KEY, JSON.stringify(m)); }
+};
 // Envío habitual por cliente (local: pos_customer_shipping_v1 → { [customerId]: { id, fee, label } })
 const CustShip = {
   KEY: 'pos_customer_shipping_v1',
@@ -3243,6 +3328,128 @@ const CustShip = {
   set(id, v) { const m = CustShip.all(); v ? (m[id] = v) : delete m[id]; store(LS, CustShip.KEY, JSON.stringify(m)); },
   options: sel => `<option value="">— Sin envío habitual —</option>${Delivery.active().map(m => `<option value="${esc(m.id)}"${m.id === sel ? ' selected' : ''}>${esc(m.name)} · ${fmtMoney(m.fee)}</option>`).join('')}`,
   fromMethod: id => { const m = Delivery.get(id); return m ? { id: m.id, fee: round2(m.fee), label: m.name } : null; }
+};
+// ===== Gastos (OPEX) =====
+const EXP_CATS = ['Combustible / Gasolina', 'Servicios', 'Alquiler / Espacio', 'Logística / Mantenimiento', 'Marketing / Eventos', 'Insumos', 'Otros'];
+const ym = d => String(ymd(d) || '').slice(0, 7);
+const monthsBack = (n, from = today().slice(0, 7)) => { const [y, m] = from.split('-').map(Number); return Array.from({ length: n }, (_, k) => { const d = new Date(Date.UTC(y, m - 1 - k, 1)); return d.toISOString().slice(0, 7); }); };
+const monthLabel = k => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString('es-SV', { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
+const Expenses = {
+  open() {
+    if (!guard('view_costs')) return;
+    const f = $('#expForm').elements;
+    $('#expForm').reset();
+    f.date.value = today();
+    f.category.innerHTML = EXP_CATS.map(c => `<option>${esc(c)}</option>`).join('');
+    $('#expMonth').innerHTML = monthsBack(12).map(k => `<option value="${k}">${esc(monthLabel(k))}</option>`).join('');
+    Expenses.render();
+    $('#expModal').showModal();
+  },
+  render() {
+    const k = $('#expMonth').value || today().slice(0, 7);
+    const list = DB.expenses.filter(x => !x.voided && ym(x.date) === k).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const tot = round2(list.reduce((t, x) => t + (Number(x.amount) || 0), 0));
+    $('#expList').innerHTML = list.length ? list.map(x => `<div class="exp-row"><small>${esc(fmtDate(x.date))}</small><span class="trunc" title="${esc(x.note || '')}">${esc(x.category)}${x.note ? ` · <small>${esc(x.note)}</small>` : ''}</span><b>${fmtMoney(x.amount)}</b><button type="button" class="btn sm danger" data-exp-void="${esc(x.id)}">Anular</button></div>`).join('') + `<div class="exp-row"><span></span><strong>Total del mes</strong><strong>${fmtMoney(tot)}</strong><span></span></div>`
+      : emptyState('Sin gastos', 'No hay gastos registrados en este mes.');
+  },
+  save(e) {
+    e.preventDefault();
+    if (!guard('view_costs')) return;
+    const f = e.target.elements;
+    const amount = round2(Number(f.amount.value));
+    if (!isYmd(f.date.value)) return toast('Fecha inválida', 'error');
+    if (!(amount > 0)) { f.amount.focus(); return toast('Escribe un monto mayor a 0', 'error'); }
+    const now = new Date().toISOString();
+    const who = (({ operatorUserId, operatorName }) => ({ operatorUserId, operatorName }))(actor());
+    const x = { id: uid(), date: f.date.value, category: f.category.value, amount, note: f.note.value.trim(), createdAt: now, updatedAt: now, clientTxId: uid(), syncStatus: 'pending_sync', ...who };
+    if (!commitState({
+      action: 'view_costs',
+      patch: () => { DB.expenses.push(x); },
+      audit: [audit('expenses', x.id, 'create', `${x.category} ${fmtMoney(amount)}${x.note ? ` · ${x.note}` : ''}`)],
+      sync: [['save', 'expenses', x.id]],
+      affected: ['dashboard']
+    })) return;
+    f.amount.value = ''; f.note.value = '';
+    $('#expMonth').value = ym(x.date);
+    Expenses.render();
+    if ($('#plModal').open) PL.render();
+    toast(`Gasto registrado: ${x.category} ${fmtMoney(amount)}`);
+  },
+  void(id) {
+    const old = DB.expenses.find(x => x.id === id);
+    if (!old || !confirm(`¿Anular ${old.category} ${fmtMoney(old.amount)}?`)) return;
+    if (!commitState({
+      action: 'view_costs',
+      patch: () => { DB.expenses = DB.expenses.map(x => x.id === id ? { ...x, voided: true, updatedAt: new Date().toISOString(), syncStatus: 'pending_sync' } : x); },
+      audit: [audit('expenses', id, 'void', `${old.category} ${fmtMoney(old.amount)}`)],
+      sync: [['save', 'expenses', id]],
+      affected: ['dashboard']
+    })) return;
+    Expenses.render();
+    toast('Gasto anulado');
+  }
+};
+// ===== P&L mensual (solo lectura) =====
+const PL = {
+  calc(k) {
+    const sales = DB.sales.filter(x => live(x) && ym(x.date) === k);
+    const ids = new Set(sales.map(x => x.id));
+    const items = DB.sale_items.filter(i => ids.has(i.saleId));
+    const by = items.reduce((m, i) => ((m[i.saleId] ??= []).push(i), m), {});
+    const sum = (l, fn) => round2(l.reduce((t, x) => t + (Number(fn(x)) || 0), 0));
+    const gross = sum(sales, x => saleGross(x, by[x.id] ?? []));
+    const disc = sum(sales, x => saleDisc(x, by[x.id] ?? []));
+    const net = round2(gross - disc);
+    const cogs = sum(items.filter(i => !isBonus(i)), i => (Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0));
+    const grossProfit = round2(net - cogs);
+    const bonis = sum(items, itemTS);
+    const tradeSpend = round2(disc + bonis);
+    // Comisiones y envío: solo pedidos entregados y cerrados (sin saldo)
+    const closed = sales.filter(x => x.deliveredAt && (Number(x.balanceDue) || 0) <= 0);
+    const commissions = sum(closed, x => x.commissionAmount);
+    const shipIn = sum(closed, x => x.deliveryFeeAtSale ?? x.deliveryFee);
+    const shipOut = shipIn;
+    const shipNet = round2(shipIn - shipOut);
+    const exps = DB.expenses.filter(x => !x.voided && ym(x.date) === k);
+    const opex = sum(exps, x => x.amount);
+    const op = round2(grossProfit - bonis - commissions + shipNet - opex);
+    return { k, sales, closed, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
+  },
+  open() {
+    if (!guard('view_costs')) return;
+    const opts = monthsBack(12);
+    $('#plMonth').innerHTML = opts.map(k => `<option value="${k}">${esc(monthLabel(k))}</option>`).join('');
+    $('#plMonth').value = opts[0];
+    PL.render();
+    $('#plModal').showModal();
+  },
+  render() {
+    const p = PL.calc($('#plMonth').value);
+    const row = (label, v, cls = '', note = '') => `<div class="${cls}"><span>${label}${note ? `<small>${note}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${fmtMoney(v)}</b></div>`;
+    $('#plWaterfall').innerHTML = `<div class="pl-wf">
+      ${row('Venta bruta', p.gross, '', `${fmtNum(p.sales.length)} ventas vigentes (precio de lista)`)}
+      ${row('(−) Descuentos', -p.disc)}
+      ${row('Venta neta', p.net, 'sub')}
+      ${row('(−) COGS (sin bonificaciones)', -p.cogs)}
+      ${row('Utilidad bruta', p.grossProfit, 'sub', p.net > 0 ? `${(p.grossProfit / p.net * 100).toFixed(1)}% de venta neta` : '')}
+      ${row('(−) Trade spend · bonis costo', -p.bonis, '', `Trade spend total ${fmtMoney(p.tradeSpend)} = Desc. ${fmtMoney(p.disc)} (ya restado arriba) + Bonis ${fmtMoney(p.bonis)} · ${(p.tsPct * 100).toFixed(1)}% de venta bruta`)}
+      ${row('(−) Comisiones', -p.commissions, '', `Solo ${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
+      ${row('(±) Envío neto', p.shipNet, '', `Cobrado ${fmtMoney(p.shipIn)} − pagado al repartidor ${fmtMoney(p.shipIn)}`)}
+      ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))}` : 'Sin gastos registrados')}
+      ${row('Utilidad operativa', p.op, 'tot', p.net > 0 ? `${(p.op / p.net * 100).toFixed(1)}% de venta neta` : '')}
+    </div>`;
+    const onlyFuel = p.cats.length === 1 && p.cats[0] === EXP_CATS[0];
+    $('#plCoverage').hidden = !(onlyFuel || !p.exps.length || p.cats.length < 2);
+    $('#plCoverage').textContent = !p.exps.length ? 'Cobertura de gastos: no hay OPEX registrado este mes; la utilidad operativa puede estar sobreestimada.' : onlyFuel ? 'Cobertura de gastos parcial: solo hay Combustible / Gasolina registrado este mes.' : `Cobertura de gastos parcial: solo ${p.cats.length} categoría registrada este mes.`;
+    const months = monthsBack(6, $('#plMonth').value).map(PL.calc);
+    $('#plCompare').innerHTML = `<thead><tr><th>Mes</th><th class="num">Venta neta</th><th class="num">TS %</th><th class="num">OPEX</th><th class="num">Utilidad</th></tr></thead><tbody>${months.map(m => `<tr><td>${esc(monthLabel(m.k))}</td><td class="num">${fmtMoney(m.net)}</td><td class="num">${(m.tsPct * 100).toFixed(1)}%</td><td class="num">${fmtMoney(m.opex)}</td><td class="num${m.op < 0 ? ' neg' : ''}">${fmtMoney(m.op)}</td></tr>`).join('')}</tbody>`;
+    const act = DB.loans.filter(l => l.status === 'active');
+    const lr = round2(act.filter(l => l.direction === 'receivable').reduce((t, l) => t + (Number(l.balance) || 0), 0));
+    const lp = round2(act.filter(l => l.direction === 'payable').reduce((t, l) => t + (Number(l.balance) || 0), 0));
+    const open = DB.sales.filter(x => live(x) && (Number(x.balanceDue) || 0) > 0);
+    const ob = round2(open.reduce((t, x) => t + (Number(x.balanceDue) || 0), 0));
+    $('#plBalances').innerHTML = `<div class="card"><span>Por cobrar</span><strong>${fmtMoney(lr + ob)}</strong><small>Préstamos ${fmtMoney(lr)} · ${fmtNum(open.length)} precuenta(s)/factura(s) con saldo ${fmtMoney(ob)}</small></div><div class="card"><span>Por pagar</span><strong>${fmtMoney(lp)}</strong><small>${fmtNum(act.filter(l => l.direction === 'payable').length)} deuda(s) activa(s)</small></div>`;
+  }
 };
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
 const categoryOf = id => DB.products.find(p => p.id === id)?.category || 'General';
@@ -4279,7 +4486,7 @@ const Pos = {
     $('#checkoutBtn').disabled = !Pos.cart.length;
     $('#checkoutBtn').textContent = Pos.cart.length ? `Cobrar ${fmtMoney(t.total)}` : 'Cobrar';
     if ($('#checkoutModal').open) Pos.who();
-    $('#saleSubmit').innerHTML = `<span class="hide-sm">Registrar Pago / </span>Facturar ${fmtMoney(t.total)}`;
+    $('#saleSubmit').innerHTML = $('#payBlock').hidden ? `Facturar / Cobrar <span class="hide-sm">${fmtMoney(t.total)}</span>` : `Registrar pago <span class="hide-sm">· ${fmtMoney(t.total)}</span>`;
     Pos.shipFee();
     if ($('#checkoutModal').open) {
       const pl = Pos.lines();
@@ -4364,6 +4571,7 @@ const Pos = {
     if (!f.saleDate.value) f.saleDate.value = today();
     if (!f.payDate.value) f.payDate.value = f.saleDate.value;
     Pos.who();
+    $('#payBlock').hidden = true;
     $('#checkoutModal').showModal();
     Pos.update();
     Pos.syncQuick();
@@ -4517,6 +4725,7 @@ const Pos = {
     if (ex) { $('#newCustModal').close(); (Pos.newCustCb ?? Pos.pickCustomer)(ex.id); Pos.newCustCb = null; return toast(`Ya existe: ${ex.name}`); }
     const c = { id: customerIdFor(phone), name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
     if (f.defaultShippingId.value) CustShip.set(c.id, CustShip.fromMethod(f.defaultShippingId.value));
+    CustCredit.set(c.id, f.creditAllowed.checked);
     if (!commitState({
       action: 'sell',
       patch: () => { DB.customers = [...DB.customers.filter(x => x.id !== c.id), c]; },
@@ -4604,9 +4813,23 @@ const Pos = {
     f.cashReceived.value = (kind === 'exact' ? due : round2((Number(f.cashReceived.value) || 0) + Number(kind))).toFixed(2);
     Pos.syncCash();
   },
+  showPay() {
+    const f = $('#saleForm').elements;
+    $('#payBlock').hidden = false;
+    if (f.payAmount.value.trim() === '') f.payAmount.value = Pos.toCollect().toFixed(2);
+    Pos.syncQuick();
+    Pos.update();
+    $('#payBlock').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  },
   syncQuick() {
     Pos.syncCash();
     const f = $('#saleForm').elements;
+    const credit = CustCredit.allowed(Pos.matchedId);
+    const cb = $('#quickPay [data-quick=credit]');
+    cb.disabled = !credit;
+    cb.title = credit ? '' : 'Este cliente no tiene crédito habilitado';
+    $('#creditNote').hidden = credit;
+    $('#creditNote').textContent = credit ? '' : 'Cliente sin crédito: debe pagar el total para facturar (o guarda como Precuenta).';
     $('#sendAccount').hidden = !/transfer/i.test(norm(f.payMethod.value));
     const total = Pos.toCollect();
     const amount = Number(f.payAmount.value) || 0;
@@ -4661,8 +4884,14 @@ const Pos = {
     if (cash.received > 0 && f.payAmount.value.trim() === '') f.payAmount.value = cash.due.toFixed(2);
     if (DB.sales.some(s => s.clientTxId === Pos.txId)) return toast('Esta venta ya fue registrada', 'error');
     // «Registrar Pago / Facturar» sin monto = liquidar el total; «Guardar Precuenta» deja la cuenta abierta (pago 0)
+    // Primer toque de «Facturar / Cobrar»: despliega el cobro en vez de guardar
+    if (!Pos.precuenta && $('#payBlock').hidden) { Pos.showPay(); return; }
     if (Pos.precuenta) { f.payAmount.value = '0'; f.cashReceived.value = ''; }
     else if (f.payAmount.value.trim() === '') f.payAmount.value = Pos.toCollect().toFixed(2);
+    if (!Pos.precuenta && !CustCredit.allowed(Pos.matchedId) && round2(Number(f.payAmount.value) || 0) + .005 < Pos.toCollect()) {
+      Pos.checkoutLock = false;
+      return toast(`${DB.customers.find(c => c.id === Pos.matchedId)?.name ?? 'Este cliente'} no tiene crédito: cobra el total (${fmtMoney(Pos.toCollect())}) o guarda como Precuenta`, 'error');
+    }
     const err = Pos.cartError();
     if (err) return toast(err, 'error');
     Pos.checkoutLock = true;
@@ -6300,6 +6529,7 @@ const Customers = {
     f.address.value = c.address || '';
     f.notes.value = c.notes || '';
     f.defaultShippingId.innerHTML = CustShip.options(CustShip.get(c.id)?.id);
+    f.creditAllowed.checked = CustCredit.allowed(c.id);
     const o = Addr.parse(c.address);
     $('#editCustLegacy').hidden = !c.address || Addr.serialize(o) === String(c.address).trim();
     $('#editCustLegacy').textContent = `Dirección original: «${c.address}». Se acomodó en los campos; lo que no se reconoció quedó en Referencia.`;
@@ -6319,6 +6549,8 @@ const Customers = {
     if (dup) return toast(`Ese teléfono ya es de ${dup.name}`, 'error');
     const next = { ...old, name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
     const changed = ['name', 'phone', 'address', 'notes'].filter(k => String(old[k] ?? '') !== String(next[k] ?? ''));
+    const credOld = CustCredit.allowed(old.id);
+    if (f.creditAllowed.checked !== credOld) { CustCredit.set(old.id, f.creditAllowed.checked); if (!changed.length && f.defaultShippingId.value === (CustShip.get(old.id)?.id ?? '')) { $('#editCustModal').close(); Customers.render(); return toast(f.creditAllowed.checked ? 'Crédito permitido' : 'Crédito bloqueado'); } }
     const shipOld = CustShip.get(old.id)?.id ?? '';
     if (f.defaultShippingId.value !== shipOld) { CustShip.set(old.id, CustShip.fromMethod(f.defaultShippingId.value)); if (!changed.length) { $('#editCustModal').close(); if (Pos.matchedId === old.id) Pos.applyShip(old.id); return toast('Envío habitual actualizado'); } }
     if (!changed.length) { $('#editCustModal').close(); return toast('Sin cambios'); }
@@ -6859,6 +7091,12 @@ const Dashboard = {
 $('#dashFrom').value = addDays(today(), -29);
 ['#bpFrom', '#bpTo'].forEach(id => $(id).addEventListener('change', ByProduct.render));
 $('#bpExport').addEventListener('click', ByProduct.export);
+$('#openExpenses').addEventListener('click', Expenses.open);
+$('#openPL').addEventListener('click', PL.open);
+$('#expForm').addEventListener('submit', Expenses.save);
+$('#expMonth').addEventListener('change', Expenses.render);
+$('#expList').addEventListener('click', e => { const id = e.target.closest('[data-exp-void]')?.dataset.expVoid; if (id) Expenses.void(id); });
+$('#plMonth').addEventListener('change', PL.render);
 $('#shipSave').addEventListener('change', e => Pos.saveShip(e.target.checked));
 $('#pmAdd').addEventListener('click', PayM.add);
 $('#pmNew').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); PayM.add(); } });
