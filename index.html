@@ -260,6 +260,12 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 @media(max-width:639px){.hide-sm{display:none}}
 .inv3{display:inline-flex;flex-wrap:wrap;gap:4px;font-variant-numeric:tabular-nums}
 .inv3 .badge{white-space:nowrap}
+.pm-box{border:1px solid var(--line);border-radius:12px;padding:8px 12px 12px;display:grid;gap:8px}
+.pm-box legend{font-weight:700;padding:0 4px}
+.pm-list{display:grid;gap:4px}
+.pm-list .pm{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--line)}
+.pm-list .pm span{flex:1;min-width:0}
+.pm-list .pm.off span{color:var(--muted);text-decoration:line-through}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -810,6 +816,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
             <label class="field">Envío / Tarifa<select form="saleForm" name="deliveryMethodId"></select></label>
             <div class="ship-fee" id="shipFee" aria-live="polite"><small>Tarifa</small><b>$0.00</b></div>
           </div>
+          <label class="check" id="shipSaveWrap" hidden><input type="checkbox" id="shipSave"> Guardar como envío habitual de este cliente</label>
           <details class="ship-custom" id="feeOverrideWrap">
             <summary>Personalizar tarifa</summary>
             <div class="fee-row">
@@ -1077,10 +1084,12 @@ tr.void td:not(:last-child){text-decoration:line-through}
         </div>
         <small>Los envíos se guardan al momento y quedan en la bitácora.</small>
         <label class="field">Prefijo telefónico por defecto<select name="defaultPhonePrefix" class="prefix"></select><small>Escribe solo el número local; WhatsApp usa este prefijo.</small></label>
-        <label class="field">Métodos de pago
-          <textarea name="paymentMethods" rows="2"></textarea>
-          <small>Separados por comas.</small>
-        </label>
+        <fieldset class="pm-box"><legend>Métodos de pago</legend>
+          <div id="pmList" class="pm-list"></div>
+          <div class="fee-row"><label class="field">Nuevo método<input id="pmNew" maxlength="30" autocomplete="off" placeholder="Ej. Tarjeta, Bitcoin"></label><button type="button" class="btn" id="pmAdd">Agregar</button></div>
+          <small>Se guardan en este dispositivo al momento. «Guardar configuración» los comparte con el Sheet (solo los activos).</small>
+          <textarea name="paymentMethods" rows="1" hidden></textarea>
+        </fieldset>
       </div>
     </details>
     <details class="card history">
@@ -1424,6 +1433,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" inputmode="tel" maxlength="20" autocomplete="off" required></span></label>
       <input type="hidden" name="address"><div class="addr" data-addr></div>
       <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
+      <label class="field">Envío habitual<select name="defaultShippingId"></select><small>Se aplica solo al elegir este cliente en el POS.</small></label>
       <p class="sync-note" id="editCustLegacy" hidden></p>
     </div>
     <div class="modal-foot doc-actions"><button class="btn primary" id="editCustSave">Guardar cambios</button></div>
@@ -1441,6 +1451,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <label class="field">Teléfono<span class="tel"><select name="phonePrefix" class="prefix" aria-label="Prefijo"></select><input type="tel" name="phone" inputmode="tel" maxlength="20" autocomplete="off" required></span></label>
       <input type="hidden" name="address"><div class="addr" data-addr></div>
       <label class="field">Nota (opcional)<input name="notes" maxlength="200" autocomplete="off"></label>
+      <label class="field">Envío habitual<select name="defaultShippingId"></select><small>Se aplica solo al elegir este cliente en el POS.</small></label>
     </div>
     <div class="modal-foot doc-actions"><button class="btn primary" id="newCustSave">Guardar cliente</button></div>
   </form>
@@ -3174,6 +3185,65 @@ const InvPdf = {
   },
   open() { Preview.open({ title: 'Inventario', html: InvPdf.html(), wa: () => openWa(waLink('', InvPdf.text())), share: InvPdf.share }); }
 };
+// Catálogo local de métodos de pago (pos_payment_methods_v1). Base: Efectivo y Transferencia (no se eliminan).
+// Se fusiona con los métodos del Sheet (config) sin desactivar ni borrar los locales.
+const PayM = {
+  KEY: 'pos_payment_methods_v1',
+  BASE: ['Efectivo', 'Transferencia'],
+  list() {
+    let l = [];
+    try { l = JSON.parse(read(LS, PayM.KEY) || '[]'); } catch {}
+    if (!Array.isArray(l)) l = [];
+    const has = n => l.some(x => norm(x.name) === norm(n));
+    let changed = !read(LS, PayM.KEY);
+    PayM.BASE.forEach(n => { if (!has(n)) { l.push({ name: n, active: true, base: true }); changed = true; } });
+    l.forEach(x => { if (PayM.BASE.some(n => norm(n) === norm(x.name))) x.base = true; });
+    (DB.config.paymentMethods ?? []).forEach(n => { if (n && !has(n)) { l.push({ name: String(n), active: true }); changed = true; } });
+    if (changed) PayM.save(l, true);
+    return l;
+  },
+  save(l, quiet) { store(LS, PayM.KEY, JSON.stringify(l)); if (!quiet) { PayM.render(); Pos.render?.(); } },
+  // Activos para los selects; «keep» conserva el método de un registro ya guardado aunque esté inactivo
+  active(keep) { const a = PayM.list().filter(x => x.active !== false).map(x => x.name); return keep && !a.some(n => norm(n) === norm(keep)) ? [...a, keep] : a; },
+  render() {
+    const l = PayM.list();
+    $('#pmList').innerHTML = l.map((x, i) => `<div class="pm${x.active === false ? ' off' : ''}"><span>${esc(x.name)}${x.base ? ' <small>(base)</small>' : ''}</span><label class="check"><input type="checkbox" data-pm-on="${i}"${x.active === false ? '' : ' checked'}> Activo</label>${x.base ? '' : `<button type="button" class="btn sm danger" data-pm-del="${i}">Eliminar</button>`}</div>`).join('');
+    const f = $('#configForm')?.elements;
+    if (f?.paymentMethods) f.paymentMethods.value = PayM.active().join(', ');
+  },
+  add() {
+    const n = $('#pmNew').value.trim().replace(/\s+/g, ' ');
+    if (!n) return toast('Escribe el nombre del método', 'error');
+    const l = PayM.list();
+    if (l.some(x => norm(x.name) === norm(n))) return toast('Ese método ya existe', 'error');
+    l.push({ name: n, active: true });
+    $('#pmNew').value = '';
+    PayM.save(l);
+    toast(`Método «${n}» agregado`);
+  },
+  toggle(i, on) {
+    const l = PayM.list();
+    if (on === false && l.filter(x => x.active !== false).length <= 1) { PayM.render(); return toast('Debe quedar al menos un método activo', 'error'); }
+    l[i].active = on;
+    PayM.save(l);
+  },
+  del(i) {
+    const l = PayM.list();
+    if (l[i]?.base) return;
+    const [x] = l.splice(i, 1);
+    PayM.save(l);
+    toast(`Método «${x.name}» eliminado (las ventas guardadas no cambian)`);
+  }
+};
+// Envío habitual por cliente (local: pos_customer_shipping_v1 → { [customerId]: { id, fee, label } })
+const CustShip = {
+  KEY: 'pos_customer_shipping_v1',
+  all() { try { return JSON.parse(read(LS, CustShip.KEY) || '{}') || {}; } catch { return {}; } },
+  get: id => (id ? CustShip.all()[id] ?? null : null),
+  set(id, v) { const m = CustShip.all(); v ? (m[id] = v) : delete m[id]; store(LS, CustShip.KEY, JSON.stringify(m)); },
+  options: sel => `<option value="">— Sin envío habitual —</option>${Delivery.active().map(m => `<option value="${esc(m.id)}"${m.id === sel ? ' selected' : ''}>${esc(m.name)} · ${fmtMoney(m.fee)}</option>`).join('')}`,
+  fromMethod: id => { const m = Delivery.get(id); return m ? { id: m.id, fee: round2(m.fee), label: m.name } : null; }
+};
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
 const categoryOf = id => DB.products.find(p => p.id === id)?.category || 'General';
 // Valores únicos sin importar mayúsculas, tildes ni espacios; gana la forma más usada
@@ -4099,8 +4169,9 @@ const Pos = {
     if (!$('#checkoutModal').open && document.activeElement?.form?.id !== 'saleForm') Pos.fillPhones();
     const pay = $('#saleForm').elements.payMethod;
     const method = pay.value;
-    pay.innerHTML = DB.config.paymentMethods.map(m => `<option>${esc(m)}</option>`).join('');
-    if (DB.config.paymentMethods.includes(method)) pay.value = method;
+    const pms = PayM.active();
+    pay.innerHTML = pms.map(m => `<option>${esc(m)}</option>`).join('');
+    if (pms.includes(method)) pay.value = method;
     Pos.renderProducts();
     Pos.renderCart();
   },
@@ -4251,6 +4322,7 @@ const Pos = {
     f.deliveryFeeOverride.placeholder = (m?.fee ?? 0).toFixed(2);
     $('#saveFee').disabled = !m;
     Pos.shipFee();
+    Pos.shipHint();
   },
   // Una sola tarifa visible: la del método o la personalizada (sincroniza select ↔ input)
   shipFee() {
@@ -4388,11 +4460,51 @@ const Pos = {
     Pos.newCustCb = typeof cb === 'function' ? cb : null;
     const f = $('#newCustForm').elements;
     $('#newCustForm').reset();
+    f.defaultShippingId.innerHTML = CustShip.options('');
     const hasLetters = /[a-záéíóúñü]/i.test(raw);
     Phone.fill(f, hasLetters ? '' : typeof prefill === 'string' ? raw : Phone.compose(sf));
     f.name.value = hasLetters ? raw : '';
     $('#newCustModal').showModal();
     (hasLetters ? f.phone : f.name).focus();
+  },
+  // Aplica el envío habitual del cliente (método + tarifa de respaldo si difiere y se permite)
+  applyShip(id) {
+    const sh = CustShip.get(id);
+    const f = $('#saleForm').elements;
+    $('#shipSave').checked = false;
+    const m = sh ? Delivery.get(sh.id) : null;
+    if (!m || m.active === false) {
+      // Sin envío habitual: vuelve al envío por defecto para no arrastrar el del cliente anterior
+      const d = Delivery.def();
+      if (d) { f.deliveryMethodId.value = d.id; f.deliveryFeeOverride.value = ''; Pos.feeUi?.(); Pos.update(); }
+      return Pos.shipHint();
+    }
+    f.deliveryMethodId.value = m.id;
+    f.deliveryFeeOverride.value = can('manage_delivery') && Number.isFinite(Number(sh.fee)) && round2(sh.fee) !== round2(m.fee) ? round2(sh.fee) : '';
+    Pos.feeUi?.();
+    Pos.update();
+    Pos.shipHint();
+  },
+  // Muestra «Guardar como envío habitual» solo si hay cliente registrado y el envío actual difiere del guardado
+  shipHint() {
+    const id = Pos.matchedId && !Pos.matchedId.startsWith('new:') ? Pos.matchedId : '';
+    const f = $('#saleForm').elements;
+    const sh = CustShip.get(id);
+    const cur = f.deliveryMethodId.value;
+    const ov = f.deliveryFeeOverride.value.trim();
+    const curFee = ov !== '' && can('manage_delivery') ? round2(Number(ov)) : round2(Delivery.get(cur)?.fee ?? 0);
+    $('#shipSaveWrap').hidden = !id || !cur || (sh && sh.id === cur && round2(sh.fee) === curFee);
+  },
+  saveShip(on) {
+    const id = Pos.matchedId;
+    if (!on || !id || id.startsWith('new:')) return;
+    const f = $('#saleForm').elements;
+    const m = Delivery.get(f.deliveryMethodId.value);
+    if (!m) return;
+    const ov = f.deliveryFeeOverride.value.trim();
+    CustShip.set(id, { id: m.id, fee: ov !== '' && can('manage_delivery') ? round2(Number(ov)) : round2(m.fee), label: m.name });
+    toast(`Envío habitual guardado: ${m.name}`);
+    Pos.shipHint();
   },
   saveNewCustomer(e) {
     e.preventDefault();
@@ -4404,6 +4516,7 @@ const Pos = {
     const ex = findCustomer(phone);
     if (ex) { $('#newCustModal').close(); (Pos.newCustCb ?? Pos.pickCustomer)(ex.id); Pos.newCustCb = null; return toast(`Ya existe: ${ex.name}`); }
     const c = { id: customerIdFor(phone), name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
+    if (f.defaultShippingId.value) CustShip.set(c.id, CustShip.fromMethod(f.defaultShippingId.value));
     if (!commitState({
       action: 'sell',
       patch: () => { DB.customers = [...DB.customers.filter(x => x.id !== c.id), c]; },
@@ -4438,6 +4551,8 @@ const Pos = {
       ['name', 'address', 'notes'].forEach(k => { f[k].value = c ? c[k] || '' : Pos.matchedId.startsWith('new:') && id.startsWith('new:') ? f[k].value : ''; });
       $('#notesBlock').open = !!c?.notes;
       Pos.matchedId = id;
+      // La reserva que se convierte trae su propio envío: no se sobrescribe
+      if (c && !Pos.res) Pos.applyShip(c.id); else if (c) Pos.shipHint(); else $('#shipSaveWrap').hidden = true;
     }
     const mode = c ? 'known' : id ? 'new' : 'empty';
     $('#customerBlock').dataset.mode = mode;
@@ -4454,7 +4569,7 @@ const Pos = {
   quickPay(kind) {
     const f = $('#saleForm').elements;
     const total = Pos.toCollect();
-    const pick = re => DB.config.paymentMethods.find(m => re.test(norm(m)));
+    const pick = re => PayM.active().find(m => re.test(norm(m)));
     if (kind === 'credit') f.payAmount.value = '';
     else {
       const m = kind === 'cash' ? pick(/efectivo|cash/) : pick(/transf/);
@@ -4501,7 +4616,7 @@ const Pos = {
       const on = b.dataset.quick === 'credit' ? amount === 0 : exact && (b.dataset.quick === 'cash' ? /efectivo|cash/ : /transf/).test(method);
       b.setAttribute('aria-pressed', on);
     });
-    $('#quickPay [data-quick=transfer]').hidden = !DB.config.paymentMethods.some(m => /transf/.test(norm(m)));
+    $('#quickPay [data-quick=transfer]').hidden = !PayM.active().some(m => /transf/.test(norm(m)));
   },
 
   checkoutLock: false,
@@ -4824,7 +4939,7 @@ const Reservas = {
     f.deposit.value = r ? r.deposit : 0;
     f.notes.value = r?.notes ?? '';
     f.pick.innerHTML = DB.products.filter(p => p.active).map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${fmtMoney(p.listPrice)}</option>`).join('');
-    f.depositMethod.innerHTML = DB.config.paymentMethods.map(m => `<option${m === r?.depositMethod ? ' selected' : ''}>${esc(m)}</option>`).join('');
+    f.depositMethod.innerHTML = PayM.active(r?.depositMethod).map(m => `<option${m === r?.depositMethod ? ' selected' : ''}>${esc(m)}</option>`).join('');
     $('#resFormTitle').textContent = r ? `Editar ${r.code}` : 'Nueva reserva';
     Pos.fillPhones();
     Reservas.lines();
@@ -5339,7 +5454,7 @@ const Sales = {
       ${open && s.balanceDue > 0 ? `<form class="stack-form no-print" id="paymentForm">
         <h3>Registrar abono</h3>
         <div class="pair">
-          <label class="field">Método<select name="method">${DB.config.paymentMethods.map(m => `<option>${esc(m)}</option>`).join('')}</select></label>
+          <label class="field">Método<select name="method">${PayM.active().map(m => `<option>${esc(m)}</option>`).join('')}</select></label>
           <label class="field">Monto<input type="number" name="amount" min="0.01" max="${s.balanceDue}" step="0.01" inputmode="decimal" value="${s.balanceDue}" required></label>
           <label class="field">Referencia<input name="reference" autocomplete="off"></label>
           <label class="field">Fecha<input type="date" name="paidAt" value="${today()}" required></label>
@@ -5683,8 +5798,9 @@ const Commissions = {
       : `<table class="table">${head(false)}<tbody>${wait.map(s => row(s, false)).join('')}</tbody></table>`;
     const m = $('#settleForm').elements.method;
     const method = m.value;
-    m.innerHTML = DB.config.paymentMethods.map(x => `<option>${esc(x)}</option>`).join('');
-    if (DB.config.paymentMethods.includes(method)) m.value = method;
+    const pms = PayM.active();
+    m.innerHTML = pms.map(x => `<option>${esc(x)}</option>`).join('');
+    if (pms.includes(method)) m.value = method;
     Commissions.renderSelection();
     Commissions.renderHistory();
   },
@@ -6183,6 +6299,7 @@ const Customers = {
     Phone.fill(f, c.phone);
     f.address.value = c.address || '';
     f.notes.value = c.notes || '';
+    f.defaultShippingId.innerHTML = CustShip.options(CustShip.get(c.id)?.id);
     const o = Addr.parse(c.address);
     $('#editCustLegacy').hidden = !c.address || Addr.serialize(o) === String(c.address).trim();
     $('#editCustLegacy').textContent = `Dirección original: «${c.address}». Se acomodó en los campos; lo que no se reconoció quedó en Referencia.`;
@@ -6202,6 +6319,8 @@ const Customers = {
     if (dup) return toast(`Ese teléfono ya es de ${dup.name}`, 'error');
     const next = { ...old, name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
     const changed = ['name', 'phone', 'address', 'notes'].filter(k => String(old[k] ?? '') !== String(next[k] ?? ''));
+    const shipOld = CustShip.get(old.id)?.id ?? '';
+    if (f.defaultShippingId.value !== shipOld) { CustShip.set(old.id, CustShip.fromMethod(f.defaultShippingId.value)); if (!changed.length) { $('#editCustModal').close(); if (Pos.matchedId === old.id) Pos.applyShip(old.id); return toast('Envío habitual actualizado'); } }
     if (!changed.length) { $('#editCustModal').close(); return toast('Sin cambios'); }
     if (!commitState({
       action: 'sell',
@@ -6326,7 +6445,7 @@ const SalesView = {
   open() {
     $('#svFrom').value ||= $('#dashFrom').value || addDays(today(), -29);
     $('#svTo').value ||= $('#dashTo').value || today();
-    const methods = uniqueNorm([...DB.config.paymentMethods, ...DB.payments.map(p => p.method)]);
+    const methods = uniqueNorm([...PayM.list().map(x => x.name), ...DB.config.paymentMethods, ...DB.payments.map(p => p.method)]);
     $('#svMethod').innerHTML = '<option value="">Todos los métodos</option>' + methods.map(m => `<option>${esc(m)}</option>`).join('');
     SalesView.page = 1;
     SalesView.render();
@@ -6740,6 +6859,11 @@ const Dashboard = {
 $('#dashFrom').value = addDays(today(), -29);
 ['#bpFrom', '#bpTo'].forEach(id => $(id).addEventListener('change', ByProduct.render));
 $('#bpExport').addEventListener('click', ByProduct.export);
+$('#shipSave').addEventListener('change', e => Pos.saveShip(e.target.checked));
+$('#pmAdd').addEventListener('click', PayM.add);
+$('#pmNew').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); PayM.add(); } });
+$('#pmList').addEventListener('change', e => { const i = e.target.dataset.pmOn; if (i !== undefined) PayM.toggle(Number(i), e.target.checked); });
+$('#pmList').addEventListener('click', e => { const i = e.target.closest('[data-pm-del]')?.dataset.pmDel; if (i !== undefined) PayM.del(Number(i)); });
 $('#invPdf').addEventListener('click', InvPdf.open);
 $('#buyTabs').addEventListener('click', e => { const t = e.target.closest('[data-buytab]')?.dataset.buytab; if (t) { DashBuy.tab = t; DashBuy.render(); } });
 $('#buyGrain').addEventListener('change', DashBuy.render);
@@ -7219,7 +7343,7 @@ const Loans = {
     Loans.payEditing = p;
     const f = Loans.pf();
     $('#loanPayForm').reset();
-    f.walletRef.innerHTML = [...DB.config.paymentMethods.map(m => `<option>${esc(m)}</option>`), '<option value="sin_billetera">Sin billetera</option>'].join('');
+    f.walletRef.innerHTML = [...PayM.active().map(m => `<option>${esc(m)}</option>`), '<option value="sin_billetera">Sin billetera</option>'].join('');
     const st = loanStats(l);
     $('#loanPayTitle').textContent = p ? `Editar abono · ${l.code}` : `Abono · ${l.code}`;
     $('#loanPayInfo').innerHTML = `<strong>${esc(l.counterparty)}</strong> · saldo ${fmtMoney(st.balance)}${st.next ? ` · cuota #${st.next.n} vence ${fmtDate(st.next.due)}` : ''}`;
@@ -7370,7 +7494,7 @@ const Config = {
     $('#testResult').textContent = '';
     $('#deviceInfo').textContent = `Este dispositivo: ${Device.prefix}${Device.temporary ? ' (temporal; el Sheet asignará una letra al conectar)' : ''}. Folios como ${Device.prefix}-F00001.`;
     Delivery.edit();
-    f.paymentMethods.value = DB.config.paymentMethods.join(', ');
+    PayM.render();
     f.defaultPhonePrefix.innerHTML = Phone.options(defaultPrefix());
     COLOR_KEYS.forEach(k => { f[k].value = DB.config[k]; });
   },
