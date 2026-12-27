@@ -309,6 +309,9 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 .loy-kpis .warn b{color:#b45309}
 .loy-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;border-bottom:1px solid var(--line);font-size:.9rem}
 .loy-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.com-sellers{padding:10px 16px 0;display:grid;gap:10px;font-variant-numeric:tabular-nums}
+.com-sellers h3{margin:0;font-size:.95rem}
+.com-sellers .kpis{margin:0}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -970,8 +973,10 @@ tr.void td:not(:last-child){text-decoration:line-through}
         <label class="field">Buscar<input type="search" id="comSearch" placeholder="Cliente o factura"></label>
         <label class="field">Desde<input type="date" id="comFrom"></label>
         <label class="field">Hasta<input type="date" id="comTo"></label>
+        <label class="field">Vendedor / Responsable<select id="comSeller"><option value="">Todos</option></select></label>
         <label class="field">Estado<select id="comStatus"><option value="">Todos</option><option value="pending">Pendiente</option><option value="delivered">Entregado</option><option value="paid">Pagado</option></select></label>
       </div>
+      <section class="com-sellers" id="comSellers"></section>
       <p class="sync-note" id="comRule" style="padding:10px 16px 0"></p>
       <div class="table-wrap" id="comTable"></div>
       <form class="card-body" id="settleForm">
@@ -2681,7 +2686,16 @@ const Sync = {
           if (!key || key === 'value' || key === 'key') return;
           let v = value;
           if (typeof v === 'string' && /^[[{]/.test(v)) try { v = JSON.parse(v); } catch {}
-          next.config[toCamel(String(key).trim())] = v;
+          const ck = toCamel(String(key).trim());
+          if (ck === 'tierOverrides') {
+            const loc = next.config.tierOverrides && typeof next.config.tierOverrides === 'object' ? next.config.tierOverrides : {};
+            const rem = v && typeof v === 'object' ? v : {};
+            const out = { ...loc };
+            Object.entries(rem).forEach(([id, x]) => { if (!out[id] || String(x?.updatedAt ?? '') > String(out[id]?.updatedAt ?? '')) out[id] = x; });
+            next.config.tierOverrides = out;
+            return;
+          }
+          next.config[ck] = v;
         });
         next.config.brandLogoRef = String(next.config.brandLogoRef ?? '').trim();
       }
@@ -3620,8 +3634,28 @@ const Loyalty = {
   },
   // Canje en factura: mínimo 350 pts, tope 15% del subtotal neto, no se combina con bonificaciones
   discCap: base => round2(base * LOY.cap),
-  tierManual: id => (v => (TIER_NAMES.includes(v) ? v : ''))(Loyalty.map(Loyalty.TIER)[id]),
-  setTier(id, v) { Loyalty.setMap(Loyalty.TIER, id, TIER_NAMES.includes(v) ? v : ''); },
+  // Tier manual sincronizado: DB.config.tierOverrides = { [customerId]: { tier, updatedAt } } (fila «tier_overrides» de la hoja config)
+  // Respaldo local en pos_customer_tier_v1; gana el más reciente por updatedAt
+  tierEntry(id) {
+    const cloud = (DB.config.tierOverrides && typeof DB.config.tierOverrides === 'object') ? DB.config.tierOverrides[id] : null;
+    if (cloud) return cloud;
+    const v = Loyalty.map(Loyalty.TIER)[id];
+    return v ? { tier: v, updatedAt: '' } : null;
+  },
+  tierManual: id => (v => (TIER_NAMES.includes(v) ? v : ''))(Loyalty.tierEntry(id)?.tier),
+  setTier(id, v) {
+    const tier = TIER_NAMES.includes(v) ? v : '';
+    Loyalty.setMap(Loyalty.TIER, id, tier);
+    const entry = { tier, updatedAt: new Date().toISOString() };
+    if (!can('edit_config')) return;
+    commitState({
+      action: 'edit_config',
+      patch: () => { DB.config.tierOverrides = { ...(DB.config.tierOverrides && typeof DB.config.tierOverrides === 'object' ? DB.config.tierOverrides : {}), [id]: entry }; },
+      audit: [audit('customers', id, 'tier', `Tier manual → ${tier || 'AUTO'}`)],
+      sync: [['save', 'config', 'config']],
+      affected: ['pos']
+    });
+  },
   tierBadge: L => `<span class="badge ${L.tierManual ? 'warn' : ''}" title="${L.tierManual ? `Asignado a mano · automático: ${L.tierAuto}` : `Gasto 90 días ${fmtMoney(L.spend90)}`}">${L.tierMode}</span>`,
   moveLabel: m => ({ earn: 'Acumulado', redeem: 'Canjeado', expire: 'Vencido' })[m.type],
   // ----- Tarjeta (HTML para PDF y canvas para imagen) -----
@@ -6481,13 +6515,49 @@ const Commissions = {
   base() {
     const [from, to, status] = ['#comFrom', '#comTo', '#comStatus'].map(k => $(k).value);
     const q = norm($('#comSearch').value.trim());
+    const seller = $('#comSeller').value;
     return DB.sales.filter(s => live(s) && s.commissionAmount > 0 && !s.commissionSettled
-      && (!from || s.date >= from) && (!to || s.date <= to) && (!status || s.status === status)
+      && (!from || s.date >= from) && (!to || s.date <= to) && (!status || s.status === status) && (!seller || Commissions.sellerKey(s) === seller)
       && (!q || norm(`${s.customerName} ${Sales.number(s)} ${s.phone}`).includes(q))).reverse();
   },
   list: () => Commissions.base().filter(s => !Commissions.blockers(s).length),
   waiting: () => Commissions.base().filter(s => Commissions.blockers(s).length),
   sum: arr => round2(arr.reduce((t, s) => t + s.commissionAmount, 0)),
+  // Vendedor/responsable de la venta (respeta la reasignación del admin: operatorUserId/operatorName)
+  sellerKey: s => s.operatorUserId || (s.operatorName ? `name:${s.operatorName}` : ''),
+  sellerName: s => DB.users.find(u => u.id === s.operatorUserId)?.name || s.operatorName || 'Sin asignar',
+  // Devengada: solo pedidos vigentes, entregados y sin saldo (excluye precuentas, pendientes, reservas y anuladas)
+  accrued: s => live(s) && !!s.deliveredAt && (Number(s.balanceDue) || 0) <= 0,
+  renderSellers() {
+    const [from, to] = ['#comFrom', '#comTo'].map(k => $(k).value);
+    const inRange = DB.sales.filter(s => live(s) && (!from || s.date >= from) && (!to || s.date <= to));
+    const sel = $('#comSeller');
+    const keys = new Map();
+    DB.sales.filter(live).forEach(s => { const k = Commissions.sellerKey(s); if (k && !keys.has(k)) keys.set(k, Commissions.sellerName(s)); });
+    const cur = sel.value;
+    const opts = [...keys].sort((a, b) => a[1].localeCompare(b[1], 'es'));
+    if (sel.dataset.key !== opts.map(o => o.join('=')).join('|')) {
+      sel.innerHTML = '<option value="">Todos</option>' + opts.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('');
+      sel.dataset.key = opts.map(o => o.join('=')).join('|');
+      sel.value = keys.has(cur) ? cur : '';
+    }
+    const by = {};
+    inRange.filter(Commissions.accrued).forEach(s => {
+      const k = Commissions.sellerKey(s) || 'none';
+      const o = by[k] ??= { name: Commissions.sellerName(s), total: 0, n: 0, due: 0, dueN: 0, sales: [] };
+      o.total = round2(o.total + (Number(s.total) || 0)); o.n++;
+      if (!s.commissionSettled) { o.due = round2(o.due + (Number(s.commissionAmount) || 0)); o.dueN++; o.sales.push(s); }
+    });
+    const k = sel.value;
+    const rows = Object.entries(by).filter(([key]) => !k || key === k).sort((a, b) => b[1].due - a[1].due);
+    const one = k ? by[k] ?? { name: keys.get(k) ?? 'Vendedor', total: 0, n: 0, due: 0, dueN: 0, sales: [] } : null;
+    const T = rows.reduce((t, [, o]) => ({ total: t.total + o.total, n: t.n + o.n, due: t.due + o.due }), { total: 0, n: 0, due: 0 });
+    const kp = one ?? T;
+    $('#comSellers').innerHTML = `<h3>${one ? `Resumen · ${esc(one.name)}` : 'Resumen por vendedor'}</h3>
+      <div class="kpis kpis-four"><div class="card"><span>Total ventas entregadas</span><strong>${fmtMoney(kp.total)}</strong><small>pedidos entregados y cerrados</small></div><div class="card"><span>Pedidos entregados</span><strong>${fmtNum(kp.n)}</strong><small>sin precuentas, reservas ni anuladas</small></div><div class="card"><span>Comisión devengada a pagar</span><strong>${fmtMoney(kp.due)}</strong><small>aún no liquidada</small></div></div>
+      ${one ? `<div class="table-wrap"><table class="table compact dash-tbl"><thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th class="num">Total</th><th class="num">Comisión</th></tr></thead><tbody>${one.sales.sort((a, b) => String(a.date).localeCompare(String(b.date))).map(s => `<tr data-sale-open="${esc(s.id)}"><td>${fmtDate(s.date)}</td><td>${esc(Sales.number(s))}</td><td class="trunc">${esc(s.customerName || '')}</td><td class="num">${fmtMoney(s.total)}</td><td class="num">${fmtMoney(s.commissionAmount)}</td></tr>`).join('') || `<tr><td colspan="5">${emptyState('Sin comisión pendiente', 'No hay pedidos entregados y cerrados sin liquidar.')}</td></tr>`}</tbody>${one.sales.length ? `<tfoot><tr><td colspan="3">Total a pagar (${fmtNum(one.dueN)})</td><td class="num">${fmtMoney(one.sales.reduce((t, s) => t + (Number(s.total) || 0), 0))}</td><td class="num">${fmtMoney(one.due)}</td></tr></tfoot>` : ''}</table></div>`
+      : rows.length ? `<div class="table-wrap"><table class="table compact dash-tbl"><thead><tr><th>Vendedor</th><th class="num">Ventas entregadas</th><th class="num">Pedidos</th><th class="num">Comisión a pagar</th></tr></thead><tbody>${rows.map(([key, o]) => `<tr data-com-seller="${esc(key)}"><td>${esc(o.name)}</td><td class="num">${fmtMoney(o.total)}</td><td class="num">${fmtNum(o.n)}</td><td class="num">${fmtMoney(o.due)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  },
   ruleText(s) {
     let snap = {};
     try { snap = JSON.parse(s.commissionRuleSnapshot) ?? {}; } catch {}
@@ -6496,6 +6566,7 @@ const Commissions = {
   },
 
   render() {
+    Commissions.renderSellers();
     const list = Commissions.list();
     const wait = Commissions.waiting();
     const ids = new Set(list.map(s => s.id));
@@ -6724,7 +6795,13 @@ const Commissions = {
   }
 };
 
-['#comFrom', '#comTo', '#comStatus'].forEach(k => $(k).addEventListener('change', Commissions.render));
+['#comFrom', '#comTo', '#comStatus', '#comSeller'].forEach(k => $(k).addEventListener('change', Commissions.render));
+$('#comSellers').addEventListener('click', e => {
+  const k = e.target.closest('[data-com-seller]')?.dataset.comSeller;
+  if (k && k !== 'none') { $('#comSeller').value = k; return Commissions.render(); }
+  const so = e.target.closest('[data-sale-open]')?.dataset.saleOpen;
+  if (so) Sales.open(so);
+});
 $('#comSearch').addEventListener('input', Commissions.render);
 $('#comTable').addEventListener('change', e => {
   const { pick } = e.target.dataset;
@@ -7051,6 +7128,7 @@ const Customers = {
     const LL = Loyalty.ledger(c.id);
     $('#editCustLoy').innerHTML = `${Loyalty.badge(c.id)} <small>${esc(LL.tier)} ${Loyalty.tierBadge(LL)} · toca para ver o compartir la tarjeta</small>`;
     f.tierManual.value = LL.tierManual;
+    f.tierManual.disabled = !can('edit_config');
     $('#editCustTier').textContent = `Automático: ${LL.tierAuto} (gasto 90 días ${fmtMoney(LL.spend90)})`;
     const o = Addr.parse(c.address);
     $('#editCustLegacy').hidden = !c.address || Addr.serialize(o) === String(c.address).trim();
@@ -7072,7 +7150,7 @@ const Customers = {
     const next = { ...old, name, phone, address: f.address.value.trim(), notes: f.notes.value.trim(), updatedAt: new Date().toISOString() };
     const changed = ['name', 'phone', 'address', 'notes'].filter(k => String(old[k] ?? '') !== String(next[k] ?? ''));
     const tierOld = Loyalty.tierManual(old.id);
-    if (f.tierManual.value !== tierOld) { Loyalty.setTier(old.id, f.tierManual.value); if (!changed.length && f.creditAllowed.checked === CustCredit.allowed(old.id) && f.defaultShippingId.value === (CustShip.get(old.id)?.id ?? '')) { $('#editCustModal').close(); Customers.render(); return toast(f.tierManual.value ? `Tier manual: ${f.tierManual.value}` : 'Tier en automático'); } }
+    if (can('edit_config') && f.tierManual.value !== tierOld) { Loyalty.setTier(old.id, f.tierManual.value); if (!changed.length && f.creditAllowed.checked === CustCredit.allowed(old.id) && f.defaultShippingId.value === (CustShip.get(old.id)?.id ?? '')) { $('#editCustModal').close(); Customers.render(); return toast(f.tierManual.value ? `Tier manual: ${f.tierManual.value}` : 'Tier en automático'); } }
     const credOld = CustCredit.allowed(old.id);
     if (f.creditAllowed.checked !== credOld) { CustCredit.set(old.id, f.creditAllowed.checked); if (!changed.length && f.defaultShippingId.value === (CustShip.get(old.id)?.id ?? '')) { $('#editCustModal').close(); Customers.render(); return toast(f.creditAllowed.checked ? 'Crédito permitido' : 'Crédito bloqueado'); } }
     const shipOld = CustShip.get(old.id)?.id ?? '';
