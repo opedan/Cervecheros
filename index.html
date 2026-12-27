@@ -3583,11 +3583,15 @@ const PL = {
 const LOY = { rate: 7, days: 90, min: 350, ptValue: 0.005, cap: 0.15, soon: 20, tiers: [[0, 'Bronce'], [100, 'Plata'], [150, 'Oro'], [200, 'Diamante']] };
 const TIER_NAMES = LOY.tiers.map(t => t[1]);
 // Niveles y beneficios (informativo en la tarjeta; no cambia reglas de puntos ni de canje)
+// Tasa de emisión, tope de canje y colores por clase (la tarjeta no muestra montos de corte)
+LOY.rates = { Bronce: 6, Plata: 7, Oro: 8, Diamante: 9 };
+LOY.caps = { Bronce: 0.15, Plata: 0.15, Oro: 0.2, Diamante: 0.2 };
+const TIER_COLORS = { Bronce: ['#8C5A3C', '#B07D56'], Plata: ['#8E99A4', '#CBD5E1'], Oro: ['#C99A2E', '#FACC15'], Diamante: ['#0EA5E9', '#7DD3FC'] };
 const TIER_INFO = [
-  ['Bronce', 'menos de $100', 'Canje desde 350 pts'],
-  ['Plata', '$100 – $149.99', 'Promos exclusivas por WhatsApp'],
-  ['Oro', '$150 – $199.99', 'Prioridad en reservas y apartados'],
-  ['Diamante', '$200 o más', 'Prioridad de despacho y detalle VIP']
+  ['Bronce', '', 'Acumulación base: 6 pts por $1'],
+  ['Plata', '', '7 pts por $1 + acceso prioritario a promos'],
+  ['Oro', '', '8 pts por $1 + mayor tope de canje por factura'],
+  ['Diamante', '', '9 pts por $1 + prioridad de despacho y detalle VIP']
 ];
 const Loyalty = {
   CAT: 'pos_loyalty_catalog_v1', NOPTS: 'pos_promo_nopoints_v1', TIER: 'pos_customer_tier_v1',
@@ -3602,19 +3606,29 @@ const Loyalty = {
     const pays = DB.payments.filter(p => p.saleId === s.id && !p.voided).map(p => ymd(p.date || p.paidAt || p.createdAt)).filter(Boolean);
     return [ymd(s.deliveredAt), ...pays].filter(Boolean).sort().at(-1) || ymd(s.date);
   },
-  earnOf(s) {
+  netOf: s => round2(Loyalty.items(s).filter(i => !isBonus(i)).reduce((t, i) => t + (Number(i.lineTotal) || 0), 0)),
+  tierByAmount: v => [...LOY.tiers].reverse().find(([n]) => v >= n)[1],
+  tierAt(sales, custId, d, exceptId) {
+    const ov = Loyalty.tierEntry(custId);
+    if (ov && TIER_NAMES.includes(ov.tier) && (!ov.updatedAt || d >= ymd(ov.updatedAt))) return ov.tier;
+    return Loyalty.tierByAmount(round2(sales.filter(x => x.id !== exceptId && Loyalty.closed(x) && Loyalty.earnDate(x) > addDays(d, -LOY.days) && Loyalty.earnDate(x) <= d).reduce((t, x) => t + Loyalty.netOf(x), 0)));
+  },
+  rate: tier => LOY.rates[tier] ?? LOY.rate,
+  earnOf(s, rate = LOY.rate) {
     if (!Loyalty.closed(s)) return 0;
     const items = Loyalty.items(s);
     if (items.some(i => (Number(i.promoDiscAmount) || 0) > 0 && Loyalty.noPoints(i.productId))) return 0;
     const net = items.filter(i => !isBonus(i)).reduce((t, i) => t + (Number(i.lineTotal) || 0), 0);
-    return Math.max(0, Math.floor(round2(net) * LOY.rate));
+    return Math.max(0, Math.floor(round2(net) * rate));
   },
   redeemOf: s => (live(s) ? Loyalty.items(s).reduce((t, i) => t + (isCanje(i) || i.manualDiscType === 'points' ? Math.round(Number(i.manualDiscValue) || 0) : 0), 0) : 0),
   ledger(custId, at = today()) {
     const sales = DB.sales.filter(s => s.customerId === custId);
     const ev = [];
     sales.forEach(s => {
-      const e = Loyalty.earnOf(s); if (e) ev.push({ type: 'earn', date: Loyalty.earnDate(s), pts: e, ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
+      const ed = Loyalty.earnDate(s);
+      const et = Loyalty.closed(s) ? Loyalty.tierAt(sales, custId, ed, s.id) : '';
+      const e = Loyalty.earnOf(s, Loyalty.rate(et)); if (e) ev.push({ type: 'earn', date: ed, pts: e, tier: et, rate: Loyalty.rate(et), ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
       const rd = Loyalty.redeemOf(s); if (rd) ev.push({ type: 'redeem', date: ymd(s.date), pts: rd, ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
     });
     ev.sort((a, b) => a.date.localeCompare(b.date) || (a.type === 'earn' ? -1 : 1));
@@ -3638,10 +3652,10 @@ const Loyalty = {
     const tierManual = Loyalty.tierManual(custId);
     const tier = tierManual || tierAuto;
     const next = active < LOY.min ? { label: `Mínimo de canje (${fmtNum(LOY.min)} pts)`, pts: LOY.min } : (c => (c ? { label: c.p.name, pts: c.pts } : null))(Loyalty.catalog().find(c => c.pts > active));
-    return { tier, tierAuto, tierManual, tierMode: tierManual ? 'Manual' : 'Auto', spend90, active, value: round2(active * LOY.ptValue), soon: soonLots.reduce((t, l) => t + l.left, 0), soonDate: soonLots.map(l => l.exp).sort()[0] ?? '', tier, next, moves: moves.sort((a, b) => b.date.localeCompare(a.date)), earned90 };
+    return { rate: Loyalty.rate(tier), cap: LOY.caps[tier] ?? LOY.cap, tier, tierAuto, tierManual, tierMode: tierManual ? 'Manual' : 'Auto', spend90, active, value: round2(active * LOY.ptValue), soon: soonLots.reduce((t, l) => t + l.left, 0), soonDate: soonLots.map(l => l.exp).sort()[0] ?? '', tier, next, moves: moves.sort((a, b) => b.date.localeCompare(a.date)), earned90 };
   },
   // Canje en factura: mínimo 350 pts, tope 15% del subtotal neto, no se combina con bonificaciones
-  discCap: base => round2(base * LOY.cap),
+  discCap: (base, tier) => round2(base * (LOY.caps[tier] ?? LOY.cap)),
   // Tier manual sincronizado: DB.config.tierOverrides = { [customerId]: { tier, updatedAt } } (fila «tier_overrides» de la hoja config)
   // Respaldo local en pos_customer_tier_v1; gana el más reciente por updatedAt
   tierEntry(id) {
@@ -3693,37 +3707,40 @@ const Loyalty = {
     const d = Loyalty.data(custId);
     if (!d) return '';
     const { c, L } = d;
-    const pct = Math.round(Loyalty.progress(L) * 100);
+    const [c1, c2] = TIER_COLORS[L.tier] ?? ['#414435', '#d4a84b'];
+    const ti = TIER_NAMES.indexOf(L.tier);
+    const nx = Loyalty.nextTier(L.tier);
+    const toMin = Math.max(0, LOY.min - L.active);
     return `<div class="loy-doc"><style>
       .loy-doc{font-variant-numeric:tabular-nums;color:#111;max-width:520px;margin:0 auto;font-family:inherit}
-      .loy-card{border-radius:20px;overflow:hidden;border:1px solid #e5e5e5;background:#fff}
-      .loy-top{background:${esc(d.primary)};color:#fff;padding:18px 20px}
-      .loy-top small{opacity:.8;letter-spacing:.08em;text-transform:uppercase;font-size:11px}
-      .loy-top h2{margin:4px 0 0;font-size:20px}
-      .loy-mid{padding:18px 20px;display:grid;gap:10px}
-      .loy-name{display:flex;justify-content:space-between;align-items:center;gap:8px}
-      .loy-name b{font-size:18px}.loy-tier{background:${esc(d.accent)};color:#111;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
-      .loy-pts span{display:block;font-size:12px;color:#666}.loy-pts b{font-size:44px;line-height:1}.loy-pts small{color:#666}
-      .loy-bar{height:10px;background:#eee;border-radius:999px;overflow:hidden}.loy-bar i{display:block;height:100%;background:${esc(d.accent)}}
+      .loy-card{border-radius:22px;overflow:hidden;border:1px solid #e5e5e5;background:#fff}
+      .loy-top{background:linear-gradient(135deg,${c1},${c2});color:#fff;padding:18px 20px 22px}
+      .loy-top small{opacity:.9;letter-spacing:.08em;text-transform:uppercase;font-size:11px;font-weight:700}
+      .loy-top h2{margin:2px 0 12px;font-size:18px}
+      .loy-top .nm{font-size:20px;font-weight:800}.loy-top .tr{display:inline-block;margin-top:6px;background:rgba(255,255,255,.92);color:${c1};border-radius:999px;padding:3px 12px;font-size:12px;font-weight:900;letter-spacing:.04em;text-transform:uppercase}
+      .loy-mid{padding:16px 20px;display:grid;gap:12px}
+      .loy-pts span{display:block;font-size:12px;color:#666}.loy-pts b{font-size:46px;line-height:1}.loy-pts small{color:#666;font-size:13px}
+      .loy-rate{background:#f6f6f3;border-left:4px solid ${c1};border-radius:10px;padding:8px 10px;font-weight:700}
+      .loy-lv{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}.loy-lv i{display:block;height:10px;border-radius:999px;background:#eee}
+      .loy-lv div{display:grid;gap:4px;font-size:11px;text-align:center;color:#888}.loy-lv .on{color:#111;font-weight:800}
       .loy-soon{background:#fef3c7;color:#92400e;border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700}
+      .loy-tiers{padding:0 20px 14px;display:grid;gap:5px;font-size:12px}
+      .loy-tiers div{display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;padding:7px 9px;border-radius:9px;background:#f6f6f3;border-left:5px solid var(--tc)}
+      .loy-tiers div span{font-weight:800}.loy-tiers div em{font-style:normal;color:#333}.loy-tiers .on{background:var(--tl);font-weight:700}
       .loy-foot{border-top:1px dashed #ddd;padding:10px 20px;font-size:11px;color:#666}
-      .loy-tiers{padding:4px 20px 12px;display:grid;gap:4px;font-size:12px}.loy-tiers>small{color:#666}
-      .loy-tiers div{display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;background:#f6f6f3}
-      .loy-tiers div span{font-weight:800}.loy-tiers div small{color:#666}.loy-tiers div em{font-style:normal;color:#333}
-      .loy-tiers .on{background:${esc(d.accent)};color:#111}.loy-tiers .on small,.loy-tiers .on em{color:#111}
-      @media print{.loy-tiers .on{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
       .loy-doc table{width:100%;border-collapse:collapse;font-size:12px;margin-top:14px}.loy-doc th,.loy-doc td{padding:6px;border-bottom:1px solid #eee;text-align:left}.loy-doc .n{text-align:right}
-      @media print{.loy-top,.loy-tier,.loy-bar i,.loy-soon{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+      @media print{.loy-top,.loy-tr,.loy-lv i,.loy-soon,.loy-tiers div,.loy-rate{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
     </style>
-    <div class="loy-card"><div class="loy-top"><small>Tarjeta de puntos</small><h2>${esc(d.biz)}</h2></div>
+    <div class="loy-card"><div class="loy-top"><small>Tarjeta de puntos</small><h2>${esc(d.biz)}</h2><div class="nm">${esc(c.name || c.phone)}</div><span class="tr">${esc(L.tier)}</span></div>
       <div class="loy-mid">
-        <div class="loy-name"><b>${esc(c.name || c.phone)}</b><span class="loy-tier">${esc(L.tier)}</span></div>
-        <div class="loy-pts"><span>Puntos activos</span><b>${fmtNum(L.active)}</b> <small>≈ ${fmtMoney(L.value)}</small></div>
-        ${L.next ? `<div><div class="loy-bar"><i style="width:${pct}%"></i></div><small>${fmtNum(L.active)} / ${fmtNum(L.next.pts)} pts · ${esc(L.next.label)}</small></div>` : '<small>¡Puedes canjear cualquier premio del catálogo!</small>'}
+        <div class="loy-pts"><span>Puntos disponibles</span><b>${fmtNum(L.active)}</b> <small>≈ ${fmtMoney(L.value)} en canjes</small></div>
+        <div class="loy-rate">Ganas ${L.rate} pts por dólar</div>
+        <div class="loy-lv">${TIER_NAMES.map((n, k) => `<div class="${k === ti ? 'on' : ''}"><i style="background:${k <= ti ? TIER_COLORS[n][0] : '#eee'}"></i>${n}</div>`).join('')}</div>
+        <small>${nx ? `Siguiente: <b>${esc(nx)}</b>` : '¡Estás en el nivel más alto!'}${toMin ? ` · Te faltan ${fmtNum(toMin)} pts para canjear en factura` : ''}</small>
         ${L.soon ? `<div class="loy-soon">⚠ ${fmtNum(L.soon)} pts por vencer · ${esc(fmtDate(L.soonDate))}</div>` : ''}
       </div>
-      <div class="loy-tiers"><b>Niveles y beneficios</b> <small>(todos ganan ${LOY.rate} pts/$1)</small>${TIER_INFO.map(([n, , b]) => `<div class="${n === L.tier ? 'on' : ''}"><span>${n === L.tier ? '● ' : ''}${n}</span><em>${b}</em></div>`).join('')}${Loyalty.nextTier(L.tier) ? `<small>Siguiente: <b>${esc(Loyalty.nextTier(L.tier))}</b></small>` : ''}</div>
-      <div class="loy-foot">Corte ${esc(fmtDate(today()))} · ${LOY.rate} pts por $1 en pedidos entregados y pagados · los puntos vencen a los ${LOY.days} días (se usan primero los más antiguos).</div>
+      <div class="loy-tiers"><b>Beneficios por nivel</b>${TIER_INFO.map(([n, , b]) => `<div class="${n === L.tier ? 'on' : ''}" style="--tc:${TIER_COLORS[n][0]};--tl:${TIER_COLORS[n][1]}55"><span>${n === L.tier ? '● ' : ''}${n}</span><em>${b}</em></div>`).join('')}</div>
+      <div class="loy-foot">Corte ${esc(fmtDate(today()))} · puntos en pedidos entregados y pagados · vencen a los ${LOY.days} días (se usan primero los más antiguos) · canje en factura desde ${fmtNum(LOY.min)} pts.</div>
     </div>
     <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Ref.</th><th class="n">Pts</th></tr></thead><tbody>${L.moves.slice(0, 12).map(m => `<tr><td>${esc(fmtDate(m.date))}</td><td>${Loyalty.moveLabel(m)}</td><td>${esc(m.ref || '')}</td><td class="n">${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</td></tr>`).join('') || '<tr><td colspan="4">Sin movimientos todavía.</td></tr>'}</tbody></table>
     </div>`;
@@ -3731,40 +3748,50 @@ const Loyalty = {
   canvas(custId) {
     const d = Loyalty.data(custId);
     const { c, L } = d;
-    const W = 720, H = 1520, k = document.createElement('canvas');
+    const [c1, c2] = TIER_COLORS[L.tier] ?? ['#414435', '#d4a84b'];
+    const ti = TIER_NAMES.indexOf(L.tier);
+    const W = 720, H = 1480, k = document.createElement('canvas');
     k.width = W; k.height = H;
     const x = k.getContext('2d');
     const font = (w, sz) => `${w} ${sz}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
     const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
+    const fit = (t, w, sz, wt) => { let z = sz; x.font = font(wt, z); while (x.measureText(t).width > w && z > 14) { z--; x.font = font(wt, z); } };
     x.fillStyle = '#f4f4f1'; x.fillRect(0, 0, W, H);
     rr(40, 40, W - 80, H - 80, 36); x.fillStyle = '#fff'; x.fill();
-    x.save(); rr(40, 40, W - 80, 230, 36); x.clip(); x.fillStyle = d.primary; x.fillRect(40, 40, W - 80, 260); x.restore();
-    x.fillStyle = 'rgba(255,255,255,.8)'; x.font = font(700, 22); x.fillText('TARJETA DE PUNTOS', 80, 110);
-    x.fillStyle = '#fff'; x.font = font(800, 44); x.fillText(d.biz.slice(0, 22), 80, 170);
-    x.font = font(500, 22); x.fillStyle = 'rgba(255,255,255,.85)'; x.fillText(`Corte ${fmtDate(today())}`, 80, 220);
-    x.fillStyle = '#111'; x.font = font(800, 40); x.fillText(String(c.name || c.phone).slice(0, 24), 80, 340);
-    x.font = font(800, 24); const tw = x.measureText(L.tier).width + 36; rr(80, 362, tw, 44, 22); x.fillStyle = d.accent; x.fill(); x.fillStyle = '#111'; x.fillText(L.tier, 98, 393);
-    x.fillStyle = '#666'; x.font = font(600, 26); x.fillText('Puntos activos', 80, 480);
-    x.fillStyle = '#111'; x.font = font(900, 120); x.fillText(fmtNum(L.active), 76, 600);
-    x.fillStyle = '#666'; x.font = font(500, 26); x.fillText(`≈ ${fmtMoney(L.value)} en canjes`, 80, 668);
-    if (L.next) {
-      rr(80, 712, W - 160, 22, 11); x.fillStyle = '#eee'; x.fill();
-      rr(80, 712, Math.max(22, (W - 160) * Loyalty.progress(L)), 22, 11); x.fillStyle = d.accent; x.fill();
-      x.fillStyle = '#444'; x.font = font(600, 24); x.fillText(`${fmtNum(L.active)} / ${fmtNum(L.next.pts)} pts · ${L.next.label}`.slice(0, 46), 80, 772);
-    } else { x.fillStyle = '#444'; x.font = font(600, 24); x.fillText('¡Puedes canjear cualquier premio!', 80, 772); }
-    if (L.soon) { rr(80, 800, W - 160, 80, 18); x.fillStyle = '#fef3c7'; x.fill(); x.fillStyle = '#92400e'; x.font = font(800, 26); x.fillText(`⚠ ${fmtNum(L.soon)} pts por vencer · ${fmtDate(L.soonDate)}`, 104, 850); }
-    x.strokeStyle = '#ddd'; x.setLineDash([8, 8]); x.beginPath(); x.moveTo(80, 940); x.lineTo(W - 80, 940); x.stroke(); x.setLineDash([]);
-    x.fillStyle = '#666'; x.font = font(500, 22);
-    [`${LOY.rate} pts por $1 en pedidos entregados y pagados.`, `Los puntos vencen a los ${LOY.days} días (FIFO).`, `Canje mínimo en factura: ${fmtNum(LOY.min)} pts.`].forEach((t, i) => x.fillText(t, 80, 990 + i * 36));
-    x.fillStyle = '#111'; x.font = font(800, 26); x.fillText('Niveles y beneficios', 80, 1125);
-    const nx = Loyalty.nextTier(L.tier);
-    x.fillStyle = '#666'; x.font = font(500, 20); x.fillText(`Todos ganan ${LOY.rate} pts/$1${nx ? ` · Siguiente: ${nx}` : ''}`, 80, 1158);
-    TIER_INFO.forEach(([n, , bf], i) => {
-      const y = 1180 + i * 70, on = n === L.tier;
-      rr(80, y, W - 160, 60, 14); x.fillStyle = on ? d.accent : '#f6f6f3'; x.fill();
-      x.fillStyle = '#111'; x.font = font(800, 24); x.fillText(`${on ? '● ' : ''}${n}`, 100, y + 38);
-      x.fillStyle = on ? '#111' : '#333'; x.font = font(500, 19); x.font = font(500, x.measureText(bf).width > W - 370 ? 17 : 19); x.fillText(bf, 270, y + 38);
+    x.save(); rr(40, 40, W - 80, 330, 36); x.clip();
+    const g = x.createLinearGradient(40, 40, W - 40, 370); g.addColorStop(0, c1); g.addColorStop(1, c2); x.fillStyle = g; x.fillRect(40, 40, W - 80, 340); x.restore();
+    x.fillStyle = 'rgba(255,255,255,.9)'; x.font = font(800, 22); x.fillText('TARJETA DE PUNTOS', 80, 105);
+    x.fillStyle = '#fff'; fit(d.biz, W - 160, 36, 800); x.fillText(d.biz, 80, 152);
+    fit(String(c.name || c.phone), W - 160, 44, 900); x.fillText(String(c.name || c.phone), 80, 240);
+    x.font = font(900, 26); const tw = x.measureText(L.tier.toUpperCase()).width + 44; rr(80, 270, tw, 52, 26); x.fillStyle = 'rgba(255,255,255,.94)'; x.fill(); x.fillStyle = c1; x.fillText(L.tier.toUpperCase(), 102, 305);
+    x.fillStyle = '#666'; x.font = font(600, 26); x.fillText('Puntos disponibles', 80, 440);
+    x.fillStyle = '#111'; x.font = font(900, 120); x.fillText(fmtNum(L.active), 76, 560);
+    x.fillStyle = '#666'; x.font = font(500, 26); x.fillText(`≈ ${fmtMoney(L.value)} en canjes`, 80, 622);
+    rr(80, 648, W - 160, 64, 16); x.fillStyle = '#f6f6f3'; x.fill(); x.fillStyle = c1; x.fillRect(80, 648, 8, 64);
+    x.fillStyle = '#111'; x.font = font(800, 28); x.fillText(`Ganas ${L.rate} pts por dólar`, 108, 690);
+    const sw = (W - 160 - 3 * 10) / 4;
+    TIER_NAMES.forEach((n, i) => {
+      const X = 80 + i * (sw + 10);
+      rr(X, 740, sw, 16, 8); x.fillStyle = i <= ti ? TIER_COLORS[n][0] : '#e5e5e5'; x.fill();
+      x.fillStyle = i === ti ? '#111' : '#888'; x.font = font(i === ti ? 800 : 500, 20); const w = x.measureText(n).width; x.fillText(n, X + (sw - w) / 2, 788);
     });
+    const nx = Loyalty.nextTier(L.tier);
+    const toMin = Math.max(0, LOY.min - L.active);
+    x.fillStyle = '#444'; x.font = font(600, 22); x.fillText(`${nx ? `Siguiente: ${nx}` : '¡Nivel más alto!'}${toMin ? ` · faltan ${fmtNum(toMin)} pts para canjear` : ''}`, 80, 832);
+    let y = 860;
+    if (L.soon) { rr(80, y, W - 160, 74, 18); x.fillStyle = '#fef3c7'; x.fill(); x.fillStyle = '#92400e'; x.font = font(800, 25); x.fillText(`⚠ ${fmtNum(L.soon)} pts por vencer · ${fmtDate(L.soonDate)}`, 104, y + 46); y += 94; } else y += 10;
+    x.fillStyle = '#111'; x.font = font(800, 26); x.fillText('Beneficios por nivel', 80, y + 30);
+    TIER_INFO.forEach(([n, , bf], i) => {
+      const Y = y + 50 + i * 74, on = n === L.tier, [a, b] = TIER_COLORS[n];
+      rr(80, Y, W - 160, 64, 14); x.fillStyle = on ? `${b}66` : '#f6f6f3'; x.fill();
+      x.fillStyle = a; x.fillRect(80, Y, 8, 64);
+      x.fillStyle = '#111'; x.font = font(800, 23); x.fillText(`${on ? '● ' : ''}${n}`, 104, Y + 40);
+      x.fillStyle = '#333'; fit(bf, W - 160 - 200, 19, on ? 700 : 500); x.fillText(bf, 262, Y + 40);
+    });
+    const fy = y + 50 + 4 * 74 + 30;
+    x.strokeStyle = '#ddd'; x.setLineDash([8, 8]); x.beginPath(); x.moveTo(80, fy); x.lineTo(W - 80, fy); x.stroke(); x.setLineDash([]);
+    x.fillStyle = '#666'; x.font = font(500, 20);
+    [`Puntos en pedidos entregados y pagados · corte ${fmtDate(today())}.`, `Vencen a los ${LOY.days} días (se usan primero los más antiguos).`, `Canje en factura desde ${fmtNum(LOY.min)} pts.`].forEach((t, i) => x.fillText(t, 80, fy + 40 + i * 32));
     return k;
   },
   async shareImage(custId) {
@@ -3782,7 +3809,7 @@ const Loyalty = {
   text(custId) {
     const d = Loyalty.data(custId);
     const { c, L } = d;
-    return [`*${d.biz}* · Tarjeta de puntos`, `${c.name || c.phone} · Nivel ${L.tier}`, `Puntos activos: *${fmtNum(L.active)}* (≈ ${fmtMoney(L.value)})`, L.soon ? `⚠ ${fmtNum(L.soon)} pts vencen el ${fmtDate(L.soonDate)}` : '', L.next ? `Te faltan ${fmtNum(Math.max(0, L.next.pts - L.active))} pts para: ${L.next.label}` : '', `Corte ${fmtDate(today())}`].filter(Boolean).join('\n');
+    return [`*${d.biz}* · Tarjeta de puntos`, `${c.name || c.phone} · Nivel ${L.tier} · ganas ${L.rate} pts por dólar`, `Puntos activos: *${fmtNum(L.active)}* (≈ ${fmtMoney(L.value)})`, L.soon ? `⚠ ${fmtNum(L.soon)} pts vencen el ${fmtDate(L.soonDate)}` : '', L.next ? `Te faltan ${fmtNum(Math.max(0, L.next.pts - L.active))} pts para: ${L.next.label}` : '', `Corte ${fmtDate(today())}`].filter(Boolean).join('\n');
   },
   badge(custId) { const L = Loyalty.ledger(custId); return `<button type="button" class="badge promo loy-badge" data-loy-open="${esc(custId)}" title="Ver tarjeta de puntos">⭐ ${fmtNum(L.active)} pts${L.soon ? ' · ⚠' : ''}</button>`; },
   open(custId) {
@@ -4853,7 +4880,8 @@ const Pos = {
     if (!(req >= LOY.min) || lines.some(c => c.bonus && !c.canje)) return;
     const elig = lines.filter(c => !c.bonus && c.net > 0);
     const base = round2(elig.reduce((t, c) => t + c.net, 0));
-    const value = Math.min(round2(req * LOY.ptValue), Loyalty.discCap(base));
+    const ct = Pos.matchedId && !String(Pos.matchedId).startsWith('new:') ? Loyalty.ledger(Pos.matchedId).tier : '';
+    const value = Math.min(round2(req * LOY.ptValue), Loyalty.discCap(base, ct));
     if (!(value > 0)) return;
     const pts = Math.round(value / LOY.ptValue);
     let left = value, pl = pts;
@@ -4887,7 +4915,7 @@ const Pos = {
     if (!id || id.startsWith('new:')) { el.textContent = 'Elige un cliente registrado para usar puntos.'; return; }
     const L = Loyalty.ledger(id);
     const canje = Pos.lines().reduce((t, c) => t + (c.canje ? c.canjePts : 0), 0);
-    el.textContent = `Saldo ${fmtNum(L.active)} pts${canje ? ` · canjes en el pedido ${fmtNum(canje)}` : ''}${Pos.pointsUsed ? ` · se aplican ${fmtNum(Pos.pointsUsed)} pts = −${fmtMoney(Pos.pointsUsed * LOY.ptValue)}` : ''} · mín. ${fmtNum(LOY.min)}, tope ${LOY.cap * 100}%`;
+    el.textContent = `Saldo ${fmtNum(L.active)} pts${canje ? ` · canjes en el pedido ${fmtNum(canje)}` : ''}${Pos.pointsUsed ? ` · se aplican ${fmtNum(Pos.pointsUsed)} pts = −${fmtMoney(Pos.pointsUsed * LOY.ptValue)}` : ''} · ${esc(L.tier)}: mín. ${fmtNum(LOY.min)}, tope ${Math.round(L.cap * 100)}%`;
   },
   general(lines, type, v) {
     const elig = lines.filter(c => !c.promoDiscAmount && !c.manualDiscAmount && c.net > 0 && !Pos.excluded.has(c.product.sku));
@@ -7145,7 +7173,7 @@ const Customers = {
   loyalty(c) {
     const L = Loyalty.ledger(c.id);
     const cat = Loyalty.catalog();
-    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel ${esc(L.tier)} ${Loyalty.tierBadge(L)}</strong><button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></div>
+    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel <span class="badge" style="background:${TIER_COLORS[L.tier]?.[0]};color:#fff">${esc(L.tier)}</span> ${Loyalty.tierBadge(L)} <small>${L.rate} pts/$1</small></strong><button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></div>
       <div class="loy-kpis"><div><span>Activos (FIFO)</span><b>${fmtNum(L.active)}</b></div><div><span>Valor</span><b>${fmtMoney(L.value)}</b></div>${L.soon ? `<div class="warn"><span>Por vencer</span><b>${fmtNum(L.soon)}</b></div>` : `<div><span>Gasto 90 d</span><b>${fmtMoney(L.spend90)}</b></div>`}</div>
       <small class="sync-note">Nivel automático por gasto en 90 días: Bronce &lt; $100 · Plata $100 · Oro $150 · Diamante $200${L.tierManual ? ` · asignado a mano (automático: ${esc(L.tierAuto)})` : ''}</small>
       ${cat.length ? `<details><summary>Catálogo de canje (${fmtNum(cat.length)})</summary>${cat.map(x => `<div class="loy-row"><span>${esc(x.p.name)} <small>${esc(x.p.sku)}</small></span><small>${fmtNum(x.pts)} pts</small><button type="button" class="btn sm" data-loy-redeem="${esc(x.p.id)}"${x.pts > L.active || x.p.stockUnits < 1 ? ' disabled' : ''}>Canjear</button></div>`).join('')}</details>` : '<small class="sync-note">Sin premios en el catálogo. Configúralos en Promos de cada producto.</small>'}
