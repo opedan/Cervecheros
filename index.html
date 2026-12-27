@@ -2772,6 +2772,7 @@ const Sync = {
     Sync.unpark();
     await Sync.flush();
     await Sync.pull();
+    if (Loyalty.migrateTiers()) await Sync.flush();
     await Sync.flush();
     if (Sync.lastError) return SyncErr.show(Sync.lastError);
     // Gastos: si el Code.gs aún no tiene la hoja «expenses», quedan guardados en el dispositivo sin alarmar
@@ -3643,6 +3644,22 @@ const Loyalty = {
     return v ? { tier: v, updatedAt: '' } : null;
   },
   tierManual: id => (v => (TIER_NAMES.includes(v) ? v : ''))(Loyalty.tierEntry(id)?.tier),
+  // Sube a la nube los tiers manuales que quedaron solo en este dispositivo (guardados antes de la sincronización)
+  migrateTiers() {
+    if (!can('edit_config')) return 0;
+    const cfg = DB.config.tierOverrides && typeof DB.config.tierOverrides === 'object' ? DB.config.tierOverrides : {};
+    const add = Object.entries(Loyalty.map(Loyalty.TIER)).filter(([id, t]) => TIER_NAMES.includes(t) && !cfg[id]);
+    if (!add.length) return 0;
+    const now = new Date().toISOString();
+    commitState({
+      action: 'edit_config',
+      patch: () => { DB.config.tierOverrides = { ...cfg, ...Object.fromEntries(add.map(([id, tier]) => [id, { tier, updatedAt: now }])) }; },
+      audit: [audit('config', 'tierOverrides', 'migrate', `${add.length} tier(s) manual(es) subidos al Sheet`)],
+      sync: [['save', 'config', 'config']],
+      affected: ['pos']
+    });
+    return add.length;
+  },
   setTier(id, v) {
     const tier = TIER_NAMES.includes(v) ? v : '';
     Loyalty.setMap(Loyalty.TIER, id, tier);
@@ -8486,7 +8503,7 @@ $('#importFile').addEventListener('change', Config.importBackup);
   () => { if (Session.user()) Role.landing(); },
   () => { Sync.unpark(); Sync.seed(); },
   () => Chip.render(),
-  () => Sync.flush().then(Sync.pull).catch(() => Chip.render())
+  () => Sync.flush().then(Sync.pull).then(() => Loyalty.migrateTiers()).catch(() => Chip.render())
 ].forEach(step => { try { step(); } catch (err) { console.error('init', err); } });
 if (!LS.setItem.toString().includes('[native code]')) setTimeout(() => toast('Este navegador no permite guardar datos: usa Chrome o Safari normal (no modo privado)', 'error'), 600);
 addEventListener('online', () => { Chip.render(); Sync.flush().then(Sync.pull); });
