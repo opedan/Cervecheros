@@ -6349,7 +6349,13 @@ $('#saleDetail').addEventListener('change', e => {
   if (e.target.id === 'saleDeliveryEdit') return Sales.setDelivery(e.target.value);
   if (e.target.id === 'saleSellerEdit') return Sales.setSeller(e.target.value);
   if (e.target.dataset.payDate) return Sales.setPayDate(e.target.dataset.payDate, e.target.value);
-  if (e.target.id === 'saleStatus') Sales.patch({ status: e.target.value, deliveredAt: e.target.value === 'delivered' ? today() : '' }, 'Estado actualizado'); });
+  if (e.target.id === 'saleStatus') {
+    // Conserva la fecha de entrega al pasar a «Pagado»; solo se fija al entregar y se borra al volver a «Pendiente»
+    const cur = DB.sales.find(x => x.id === Sales.id);
+    const v = e.target.value;
+    const deliveredAt = v === 'pending' ? '' : v === 'delivered' ? (cur?.deliveredAt || today()) : (cur?.deliveredAt ?? '');
+    Sales.patch({ status: v, deliveredAt }, 'Estado actualizado');
+  } });
 
 /* ===== Comisiones ===== */
 const TRIGGERS = {
