@@ -3680,6 +3680,7 @@ const Loyalty = {
       affected: ['pos']
     });
   },
+  nextTier: t => TIER_NAMES[TIER_NAMES.indexOf(t) + 1] || '',
   tierBadge: L => `<span class="badge ${L.tierManual ? 'warn' : ''}" title="${L.tierManual ? `Asignado a mano · automático: ${L.tierAuto}` : `Gasto 90 días ${fmtMoney(L.spend90)}`}">${L.tierMode}</span>`,
   moveLabel: m => ({ earn: 'Acumulado', redeem: 'Canjeado', expire: 'Vencido' })[m.type],
   // ----- Tarjeta (HTML para PDF y canvas para imagen) -----
@@ -3707,7 +3708,7 @@ const Loyalty = {
       .loy-soon{background:#fef3c7;color:#92400e;border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700}
       .loy-foot{border-top:1px dashed #ddd;padding:10px 20px;font-size:11px;color:#666}
       .loy-tiers{padding:4px 20px 12px;display:grid;gap:4px;font-size:12px}.loy-tiers>small{color:#666}
-      .loy-tiers div{display:grid;grid-template-columns:72px 96px 1fr;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;background:#f6f6f3}
+      .loy-tiers div{display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;background:#f6f6f3}
       .loy-tiers div span{font-weight:800}.loy-tiers div small{color:#666}.loy-tiers div em{font-style:normal;color:#333}
       .loy-tiers .on{background:${esc(d.accent)};color:#111}.loy-tiers .on small,.loy-tiers .on em{color:#111}
       @media print{.loy-tiers .on{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
@@ -3721,7 +3722,7 @@ const Loyalty = {
         ${L.next ? `<div><div class="loy-bar"><i style="width:${pct}%"></i></div><small>${fmtNum(L.active)} / ${fmtNum(L.next.pts)} pts · ${esc(L.next.label)}</small></div>` : '<small>¡Puedes canjear cualquier premio del catálogo!</small>'}
         ${L.soon ? `<div class="loy-soon">⚠ ${fmtNum(L.soon)} pts por vencer · ${esc(fmtDate(L.soonDate))}</div>` : ''}
       </div>
-      <div class="loy-tiers"><b>Niveles y beneficios</b> <small>(gasto en 90 días · todos ganan ${LOY.rate} pts/$1)</small>${TIER_INFO.map(([n, r, b]) => `<div class="${n === L.tier ? 'on' : ''}"><span>${n === L.tier ? '● ' : ''}${n}</span><small>${r}</small><em>${b}</em></div>`).join('')}</div>
+      <div class="loy-tiers"><b>Niveles y beneficios</b> <small>(todos ganan ${LOY.rate} pts/$1)</small>${TIER_INFO.map(([n, , b]) => `<div class="${n === L.tier ? 'on' : ''}"><span>${n === L.tier ? '● ' : ''}${n}</span><em>${b}</em></div>`).join('')}${Loyalty.nextTier(L.tier) ? `<small>Siguiente: <b>${esc(Loyalty.nextTier(L.tier))}</b></small>` : ''}</div>
       <div class="loy-foot">Corte ${esc(fmtDate(today()))} · ${LOY.rate} pts por $1 en pedidos entregados y pagados · los puntos vencen a los ${LOY.days} días (se usan primero los más antiguos).</div>
     </div>
     <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Ref.</th><th class="n">Pts</th></tr></thead><tbody>${L.moves.slice(0, 12).map(m => `<tr><td>${esc(fmtDate(m.date))}</td><td>${Loyalty.moveLabel(m)}</td><td>${esc(m.ref || '')}</td><td class="n">${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</td></tr>`).join('') || '<tr><td colspan="4">Sin movimientos todavía.</td></tr>'}</tbody></table>
@@ -3756,12 +3757,13 @@ const Loyalty = {
     x.fillStyle = '#666'; x.font = font(500, 22);
     [`${LOY.rate} pts por $1 en pedidos entregados y pagados.`, `Los puntos vencen a los ${LOY.days} días (FIFO).`, `Canje mínimo en factura: ${fmtNum(LOY.min)} pts.`].forEach((t, i) => x.fillText(t, 80, 990 + i * 36));
     x.fillStyle = '#111'; x.font = font(800, 26); x.fillText('Niveles y beneficios', 80, 1125);
-    x.fillStyle = '#666'; x.font = font(500, 20); x.fillText(`Gasto en 90 días · todos ganan ${LOY.rate} pts/$1`, 80, 1158);
-    TIER_INFO.forEach(([n, rg, bf], i) => {
+    const nx = Loyalty.nextTier(L.tier);
+    x.fillStyle = '#666'; x.font = font(500, 20); x.fillText(`Todos ganan ${LOY.rate} pts/$1${nx ? ` · Siguiente: ${nx}` : ''}`, 80, 1158);
+    TIER_INFO.forEach(([n, , bf], i) => {
       const y = 1180 + i * 70, on = n === L.tier;
       rr(80, y, W - 160, 60, 14); x.fillStyle = on ? d.accent : '#f6f6f3'; x.fill();
       x.fillStyle = '#111'; x.font = font(800, 24); x.fillText(`${on ? '● ' : ''}${n}`, 100, y + 38);
-      x.font = font(500, 19); x.fillStyle = on ? '#111' : '#666'; x.fillText(rg, 270, y + 26); x.fillStyle = on ? '#111' : '#333'; x.font = font(500, x.measureText(bf).width > W - 370 ? 17 : 19); x.fillText(bf, 270, y + 50);
+      x.fillStyle = on ? '#111' : '#333'; x.font = font(500, 19); x.font = font(500, x.measureText(bf).width > W - 370 ? 17 : 19); x.fillText(bf, 270, y + 38);
     });
     return k;
   },
