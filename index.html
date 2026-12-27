@@ -2510,7 +2510,8 @@ const Sync = {
             confirmed = new Set(Object.keys(res.serverIds ?? {}));
             (res.errors ?? []).forEach(msg => {
               const m = /^([^:]+):.*no permitid/i.exec(String(msg));
-              const e = m && chunk.find(c => c.e.clientTxId === m[1])?.e;
+              const t = /no permitida:\s*(\w+)/i.exec(String(msg))?.[1];
+              const e = (m && chunk.find(c => c.e.clientTxId === m[1].trim())?.e) || (t && Sync.OPTIONAL.includes(t) ? chunk.find(c => c.e.entity === t && !c.e.parked)?.e : null);
               if (e && Sync.OPTIONAL.includes(e.entity)) { e.parked = true; parked++; }
             });
           } catch (err) {
@@ -2521,7 +2522,7 @@ const Sync = {
           }
         }
         const done = chunk.filter(c => gone.has(c.e.clientTxId) || confirmed.has(c.e.clientTxId)).map(c => c.e);
-        const rest = (batchErrors ?? []).filter(m => !/no permitid/i.test(m) || !chunk.some(c => String(m).startsWith(c.e.clientTxId) && Sync.OPTIONAL.includes(c.e.entity)));
+        const rest = (batchErrors ?? []).filter(m => { const t = /no permitida:\s*(\w+)/i.exec(String(m))?.[1]; return !(t && Sync.OPTIONAL.includes(t)) && !(/no permitid/i.test(m) && chunk.some(c => String(m).startsWith(c.e.clientTxId) && Sync.OPTIONAL.includes(c.e.entity))); });
         if (rest.length) {
           Sync.lastError = `el Sheet rechazó ${fmtNum(rest.length)} cambio(s) — ${rest.map(m => { const c = chunk.find(x => String(m).startsWith(x.e.clientTxId)); return c ? `${c.e.entity}/${c.e.id}: ${String(m).slice(c.e.clientTxId.length + 2)}` : m; }).join(' | ')}`;
           console.error('Sync rechazado por el Sheet:', rest, { urlEfectiva: DB.config.scriptUrl, pending_sync: DB.sync_queue.length });
