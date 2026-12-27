@@ -53,7 +53,7 @@ body.gated :is(main,.tabs,.topbar>:not(.brand)){visibility:hidden}
 .pos-customer{margin-bottom:14px}
 /* Cliente elegido: el bloque se compacta y queda fijo arriba mientras se arma el pedido */
 #posCustomer[data-collapsed] label:has([name=phone]),#posCustomer[data-collapsed] label:has([name=pickCustomer]),#posCustomer[data-collapsed] #custSuggest,#posCustomer[data-collapsed] .pos-step{display:none}
-#posCustomer[data-collapsed]{position:sticky;top:calc(60px + env(safe-area-inset-top));z-index:5;box-shadow:0 6px 16px rgb(0 0 0 / .08)}
+#posCustomer[data-collapsed]{position:sticky;top:var(--topbar-h,calc(60px + env(safe-area-inset-top)));z-index:5;box-shadow:0 6px 16px rgb(0 0 0 / .08)}
 #posCustomer[data-collapsed] .card-body{padding:8px 12px;gap:8px}
 #posCustomer[data-collapsed] .pos-ship{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}
 #posCustomer[data-collapsed] .pos-ship>label{grid-column:1/-1}
@@ -312,6 +312,12 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 .com-sellers{padding:10px 16px 0;display:grid;gap:10px;font-variant-numeric:tabular-nums}
 .com-sellers h3{margin:0;font-size:.95rem}
 .com-sellers .kpis{margin:0}
+/* POS: el bloque Cliente nunca queda bajo la barra superior ni recortado */
+#posCustomer{overflow:visible;scroll-margin-top:calc(var(--topbar-h,60px) + 12px)}
+#posCustomer :is(input,select,#custSuggest){scroll-margin-top:calc(var(--topbar-h,60px) + 12px)}
+#posCustomer #custSuggest{position:relative;z-index:6}
+.tcopy{display:grid;gap:8px}
+.tcopy .field{gap:4px}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -364,7 +370,7 @@ main{max-width:1200px;margin:0 auto;padding:20px 16px}
 .modal::backdrop{background:rgb(8 24 20 / .6)}
 dialog:not([open]){display:none!important;pointer-events:none!important}
 /* iPhone/Safari */
-html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px)}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-top:calc(var(--topbar-h,60px) + 12px);scroll-padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px)}
 input,select,textarea{font-size:max(16px,1em)}
 input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;max-width:100%;text-align:left;background:#fff}
 input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
@@ -1136,6 +1142,14 @@ tr.void td:not(:last-child){text-decoration:line-through}
         </div>
         <small>Los envíos se guardan al momento y quedan en la bitácora.</small>
         <label class="field">Prefijo telefónico por defecto<select name="defaultPhonePrefix" class="prefix"></select><small>Escribe solo el número local; WhatsApp usa este prefijo.</small></label>
+      </div>
+    </details>
+    <details class="card history" id="tierCopySection">
+      <summary>Loyalty · beneficios por nivel</summary>
+      <div class="card-body">
+        <div id="tierCopyFields" class="tcopy"></div>
+        <small class="sync-note">Texto corto (máx. 60) que sale en la tarjeta de puntos. No muestra montos de corte.</small>
+        <div class="btn-row"><button type="button" class="btn primary" id="tierCopySave">Guardar</button><button type="button" class="btn" id="tierCopyReset">Restaurar defaults</button></div>
       </div>
     </details>
     <details class="card history" id="pmSection">
@@ -2687,6 +2701,11 @@ const Sync = {
           let v = value;
           if (typeof v === 'string' && /^[[{]/.test(v)) try { v = JSON.parse(v); } catch {}
           const ck = toCamel(String(key).trim());
+          if (ck === 'tierCopy') {
+            const loc = next.config.tierCopy;
+            if (!loc || String(v?.updatedAt ?? '') >= String(loc?.updatedAt ?? '')) next.config.tierCopy = v;
+            return;
+          }
           if (ck === 'tierOverrides') {
             const loc = next.config.tierOverrides && typeof next.config.tierOverrides === 'object' ? next.config.tierOverrides : {};
             const rem = v && typeof v === 'object' ? v : {};
@@ -3591,8 +3610,33 @@ const TIER_INFO = [
   ['Bronce', '', 'Acumulación base: 6 pts por $1'],
   ['Plata', '', '7 pts por $1 + acceso prioritario a promos'],
   ['Oro', '', '8 pts por $1 + mayor tope de canje por factura'],
-  ['Diamante', '', '9 pts por $1 + prioridad de despacho y detalle VIP']
+  ['Diamante', '', 'Envío $0 + prioridad de despacho']
 ];
+// Textos editables por clase (tierCopy): DB.config.tierCopy (se sincroniza como fila «tier_copy» de config) con respaldo local
+const TierCopy = {
+  KEY: 'pos_tier_copy_v1',
+  defaults: () => Object.fromEntries(TIER_INFO.map(([n, , t]) => [n, { perkText: t }])),
+  local() { try { return JSON.parse(read(LS, TierCopy.KEY) || 'null'); } catch { return null; } },
+  get() {
+    const c = DB.config.tierCopy && typeof DB.config.tierCopy === 'object' ? DB.config.tierCopy : null;
+    const l = TierCopy.local();
+    const src = c && l ? (String(c.updatedAt ?? '') >= String(l.updatedAt ?? '') ? c : l) : c || l || {};
+    return Object.fromEntries(TIER_NAMES.map(n => [n, { perkText: String(src[n]?.perkText ?? '').trim() || TierCopy.defaults()[n].perkText }]));
+  },
+  perk: n => TierCopy.get()[n]?.perkText ?? '',
+  render() {
+    const cur = TierCopy.get();
+    $('#tierCopyFields').innerHTML = TIER_NAMES.map(n => `<label class="field"><span><span class="badge" style="background:${TIER_COLORS[n][0]};color:#fff">${n}</span></span><input data-tcopy="${n}" maxlength="60" value="${esc(cur[n].perkText)}" autocomplete="off"></label>`).join('');
+  },
+  save(values) {
+    const copy = { ...Object.fromEntries(TIER_NAMES.map(n => [n, { perkText: String(values[n] ?? '').trim().slice(0, 60) || TierCopy.defaults()[n].perkText }])), updatedAt: new Date().toISOString() };
+    store(LS, TierCopy.KEY, JSON.stringify(copy));
+    if (can('edit_config')) commitState({ action: 'edit_config', patch: () => { DB.config.tierCopy = copy; }, audit: [audit('config', 'tierCopy', 'update', 'Textos de beneficios por nivel actualizados')], sync: [['save', 'config', 'config']], affected: ['config'] });
+    TierCopy.render();
+    toast('Beneficios por nivel guardados');
+  },
+  reset() { TierCopy.save(Object.fromEntries(TIER_NAMES.map(n => [n, TierCopy.defaults()[n].perkText]))); }
+};
 const Loyalty = {
   CAT: 'pos_loyalty_catalog_v1', NOPTS: 'pos_promo_nopoints_v1', TIER: 'pos_customer_tier_v1',
   map(k) { try { return JSON.parse(read(LS, k) || '{}') || {}; } catch { return {}; } },
@@ -3739,7 +3783,7 @@ const Loyalty = {
         <small>${nx ? `Siguiente: <b>${esc(nx)}</b>` : '¡Estás en el nivel más alto!'}${toMin ? ` · Te faltan ${fmtNum(toMin)} pts para canjear en factura` : ''}</small>
         ${L.soon ? `<div class="loy-soon">⚠ ${fmtNum(L.soon)} pts por vencer · ${esc(fmtDate(L.soonDate))}</div>` : ''}
       </div>
-      <div class="loy-tiers"><b>Beneficios por nivel</b>${TIER_INFO.map(([n, , b]) => `<div class="${n === L.tier ? 'on' : ''}" style="--tc:${TIER_COLORS[n][0]};--tl:${TIER_COLORS[n][1]}55"><span>${n === L.tier ? '● ' : ''}${n}</span><em>${b}</em></div>`).join('')}</div>
+      <div class="loy-tiers"><b>Beneficios por nivel</b>${TIER_NAMES.map(n => `<div class="${n === L.tier ? 'on' : ''}" style="--tc:${TIER_COLORS[n][0]};--tl:${TIER_COLORS[n][1]}55"><span>${n === L.tier ? '● ' : ''}${n}</span><em>${esc(TierCopy.perk(n))}</em></div>`).join('')}</div>
       <div class="loy-foot">Corte ${esc(fmtDate(today()))} · puntos en pedidos entregados y pagados · vencen a los ${LOY.days} días (se usan primero los más antiguos) · canje en factura desde ${fmtNum(LOY.min)} pts.</div>
     </div>
     <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Ref.</th><th class="n">Pts</th></tr></thead><tbody>${L.moves.slice(0, 12).map(m => `<tr><td>${esc(fmtDate(m.date))}</td><td>${Loyalty.moveLabel(m)}</td><td>${esc(m.ref || '')}</td><td class="n">${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</td></tr>`).join('') || '<tr><td colspan="4">Sin movimientos todavía.</td></tr>'}</tbody></table>
@@ -3781,7 +3825,7 @@ const Loyalty = {
     let y = 860;
     if (L.soon) { rr(80, y, W - 160, 74, 18); x.fillStyle = '#fef3c7'; x.fill(); x.fillStyle = '#92400e'; x.font = font(800, 25); x.fillText(`⚠ ${fmtNum(L.soon)} pts por vencer · ${fmtDate(L.soonDate)}`, 104, y + 46); y += 94; } else y += 10;
     x.fillStyle = '#111'; x.font = font(800, 26); x.fillText('Beneficios por nivel', 80, y + 30);
-    TIER_INFO.forEach(([n, , bf], i) => {
+    TIER_NAMES.map(n => [n, '', TierCopy.perk(n)]).forEach(([n, , bf], i) => {
       const Y = y + 50 + i * 74, on = n === L.tier, [a, b] = TIER_COLORS[n];
       rr(80, Y, W - 160, 64, 14); x.fillStyle = on ? `${b}66` : '#f6f6f3'; x.fill();
       x.fillStyle = a; x.fillRect(80, Y, 8, 64);
@@ -3990,6 +4034,14 @@ const Concile = {
     toast(`Conciliación registrada: ${fmtNum(adjs.length)} ajuste(s)`);
   }
 };
+// Altura real de la barra superior (notch, texto en dos líneas, etc.) → --topbar-h
+(() => {
+  const bar = document.querySelector('.topbar');
+  if (!bar) return;
+  const set = () => document.documentElement.style.setProperty('--topbar-h', `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+  set();
+  try { new ResizeObserver(set).observe(bar); } catch { addEventListener('resize', set); }
+})();
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
 const categoryOf = id => DB.products.find(p => p.id === id)?.category || 'General';
 // Valores únicos sin importar mayúsculas, tildes ni espacios; gana la forma más usada
@@ -6523,6 +6575,17 @@ $('#saleForm').addEventListener('submit', Pos.invoice);
 $('#savePrecuenta').addEventListener('click', () => { Pos.precuenta = true; $('#saleForm').requestSubmit($('#saleSubmit')); Pos.precuenta = false; });
 $$('.ac').forEach(ac => {
   ac.addEventListener('focusin', e => { if ('ac' in e.target.dataset) Pos.suggest(e.target); });
+  // Móvil: al enfocar el cliente, deja el campo y su lista debajo de la barra superior (también tras abrir el teclado)
+  ac.addEventListener('focusin', e => {
+    if (!e.target.matches('input,select') || !e.target.closest('#posCustomer') || innerWidth >= 860) return;
+    const fix = () => {
+      const top = (document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 60) + 12;
+      const r0 = e.target.getBoundingClientRect();
+      const vh = window.visualViewport?.height ?? innerHeight;
+      if (r0.top < top || r0.bottom > vh * 0.45) window.scrollBy({ top: r0.top - top, behavior: 'smooth' });
+    };
+    fix(); setTimeout(fix, 350);
+  });
   ac.addEventListener('focusout', e => { if (!ac.contains(e.relatedTarget)) $('.suggest', ac).hidden = true; });
   $('.suggest', ac).addEventListener('pointerdown', e => e.preventDefault());
   $('.suggest', ac).addEventListener('click', e => {
@@ -7777,6 +7840,8 @@ $('#expList').addEventListener('click', e => { const id = e.target.closest('[dat
 $('#plMonth').addEventListener('change', PL.render);
 $('#shipSave').addEventListener('change', e => Pos.saveShip(e.target.checked));
 $('#pmAdd').addEventListener('click', PayM.add);
+$('#tierCopySave').addEventListener('click', () => TierCopy.save(Object.fromEntries($$('#tierCopyFields [data-tcopy]').map(i => [i.dataset.tcopy, i.value]))));
+$('#tierCopyReset').addEventListener('click', () => { if (confirm('¿Restaurar los textos de beneficios por nivel?')) TierCopy.reset(); });
 $('#pmNew').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); PayM.add(); } });
 $('#pmList').addEventListener('change', e => { const i = e.target.dataset.pmOn; if (i !== undefined) PayM.toggle(Number(i), e.target.checked); });
 $('#pmList').addEventListener('click', e => { const i = e.target.closest('[data-pm-del]')?.dataset.pmDel; if (i !== undefined) PayM.del(Number(i)); });
@@ -8427,6 +8492,7 @@ const Config = {
     $('#deviceInfo').textContent = `Este dispositivo: ${Device.prefix}${Device.temporary ? ' (temporal; el Sheet asignará una letra al conectar)' : ''}. Folios como ${Device.prefix}-F00001.`;
     Delivery.edit();
     PayM.render();
+    TierCopy.render();
     f.defaultPhonePrefix.innerHTML = Phone.options(defaultPrefix());
     COLOR_KEYS.forEach(k => { f[k].value = DB.config[k]; });
   },
