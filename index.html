@@ -258,6 +258,8 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 .ship-fee b{font-size:1rem}
 .ship-custom>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;font-size:.9rem}
 @media(max-width:639px){.hide-sm{display:none}}
+.inv3{display:inline-flex;flex-wrap:wrap;gap:4px;font-variant-numeric:tabular-nums}
+.inv3 .badge{white-space:nowrap}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -861,6 +863,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="actions">
         <button type="button" class="btn" id="exportProducts">Exportar</button>
         <button type="button" class="btn" id="openProductDetail">Detalle productos</button>
+        <button type="button" class="btn" id="invPdf">PDF Inventario</button>
         <button type="button" class="btn" id="newPurchase">Registrar compra</button>
         <button type="button" class="btn primary" data-new-product>Nuevo producto</button>
       </div>
@@ -3103,6 +3106,74 @@ const Brand = {
 
 /* ===== Catálogo y compras ===== */
 const stockLevel = p => p.stockUnits <= 0 ? ['bad', 'Quiebre'] : p.stockUnits <= (p.reorderPoint || 0) ? ['warn', 'Bajo'] : ['ok', 'OK'];
+// Apartado en reservas vigentes (abiertas). exceptResId excluye una reserva (la que se edita o convierte)
+const getReservedBySku = (exceptResId) => {
+  const m = {};
+  DB.reservations.filter(r => r.status === 'open' && r.id !== exceptResId).forEach(r => {
+    let items = [];
+    try { items = (Array.isArray(r.items) ? r.items : JSON.parse(r.items || '[]')).filter(i => !i.kind); } catch {}
+    items.forEach(i => { const p = DB.products.find(x => x.id === i.productId); const k = p?.sku ?? i.productId; m[k] = (m[k] ?? 0) + (Number(i.qty) || 0); });
+  });
+  return m;
+};
+const invOf = (p, reserved = getReservedBySku()) => {
+  const res = reserved[p.sku] ?? 0;
+  return { fisico: p.stockUnits, reservado: res, disponible: Math.max(0, p.stockUnits - res) };
+};
+const invBadges = (p, reserved) => {
+  const v = invOf(p, reserved);
+  return `<span class="inv3"><span class="badge" title="Físico">F ${fmtNum(v.fisico)}</span>${v.reservado ? `<span class="badge warn" title="Reservado">R ${fmtNum(v.reservado)}</span>` : ''}<span class="badge ${v.disponible > 0 ? 'ok' : 'bad'}" title="Disponible">D ${fmtNum(v.disponible)}</span></span>`;
+};
+// Resumen imprimible de inventario con fotos (casilla de confirmación para auditoría)
+const InvPdf = {
+  html() {
+    const reserved = getReservedBySku();
+    const list = [...DB.products].filter(p => p.active !== false).sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'es', { numeric: true }));
+    const rows = list.map(p => ({ p, ...invOf(p, reserved), st: p.stockUnits <= 0 ? ['bad', 'Agotado'] : p.stockUnits <= (p.reorderPoint || 0) ? ['warn', 'Bajo'] : ['ok', 'OK'] }));
+    const t = rows.reduce((a, x) => ({ f: a.f + x.fisico, r: a.r + x.reservado, d: a.d + x.disponible, v: a.v + x.p.stockUnits * (Number(x.p.avgCostUnit) || 0) }), { f: 0, r: 0, d: 0, v: 0 });
+    const now = new Date();
+    const img = p => { const u = normalizeDriveImageUrl(p.photoUrl || p.imageRef || ''); return u ? `<img src="${esc(u)}" alt="" loading="eager" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${esc((p.name || '?')[0].toUpperCase())}'}))">` : `<span class="ph">${esc((p.name || '?')[0].toUpperCase())}</span>`; };
+    const logo = typeof logoImg === 'function' ? logoImg() : '';
+    return `<div class="inv-pdf"><style>
+      .inv-pdf{font-family:inherit;color:#111;font-variant-numeric:tabular-nums;max-width:980px;margin:0 auto;padding:16px}
+      .inv-pdf header{display:flex;align-items:center;gap:12px;border-bottom:3px solid var(--brand-primary,#222);padding-bottom:10px}
+      .inv-pdf header img{max-height:48px;max-width:140px;object-fit:contain}
+      .inv-pdf h2{margin:0;font-size:20px}.inv-pdf header small{color:#555}
+      .inv-pdf .k{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0}
+      .inv-pdf .k div{border:1px solid #ddd;border-radius:8px;padding:8px}.inv-pdf .k span{display:block;font-size:11px;color:#555}.inv-pdf .k b{font-size:17px}
+      .inv-pdf .lg{display:flex;gap:12px;font-size:11px;color:#444;margin-bottom:8px;flex-wrap:wrap}
+      .inv-pdf .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+      .inv-pdf table{width:100%;border-collapse:collapse;font-size:12px}
+      .inv-pdf th{background:#f3f3f3;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.03em}
+      .inv-pdf th,.inv-pdf td{padding:6px;border-bottom:1px solid #e5e5e5;vertical-align:middle}
+      .inv-pdf .n{text-align:right;white-space:nowrap}
+      .inv-pdf img:not(header img),.inv-pdf .ph{width:40px;height:40px;border-radius:6px;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;background:#eee;color:#666;font-weight:700}
+      .inv-pdf .st{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+      .inv-pdf .ok{background:#dcfce7;color:#166534}.inv-pdf .warn{background:#fef3c7;color:#92400e}.inv-pdf .bad{background:#fee2e2;color:#991b1b}
+      .inv-pdf .res{color:#b45309;font-weight:700}.inv-pdf .chk{white-space:nowrap;font-family:monospace}
+      .inv-pdf tr{break-inside:avoid}
+      .inv-pdf .tw{overflow-x:auto}
+      @media print{.inv-pdf .tw{overflow:visible}}
+      @media print{.inv-pdf{padding:0}.inv-pdf th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.inv-pdf .st,.inv-pdf .dot{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+      @media(max-width:600px){.inv-pdf .k{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    </style>
+    <header>${logo}<div><h2>${esc(DB.config.businessName || 'Inventario')} · Resumen de inventario</h2><small>${esc(fmtDate(today()))} · ${now.toLocaleTimeString('es-SV', { hour: '2-digit', minute: '2-digit' })}</small></div></header>
+    <div class="k"><div><span>SKUs</span><b>${fmtNum(rows.length)}</b></div><div><span>Físico</span><b>${fmtNum(t.f)}</b></div><div><span>Reservado</span><b class="res">${fmtNum(t.r)}</b></div><div><span>Disponible</span><b>${fmtNum(t.d)}</b></div><div><span>Valor a costo</span><b>${fmtMoney(t.v)}</b></div></div>
+    <div class="lg"><span><i class="dot ok"></i>OK</span><span><i class="dot warn"></i>Bajo (≤ punto de reorden)</span><span><i class="dot bad"></i>Agotado</span><span><b class="res">Reservado</b> = apartado en reservas abiertas</span><span>Disponible = físico − reservado</span></div>
+    <div class="tw"><table><thead><tr><th></th><th>SKU</th><th>Producto</th><th class="n">Físico</th><th class="n">Reservado</th><th class="n">Disponible</th><th>Estado</th><th>Confirmado</th></tr></thead>
+    <tbody>${rows.map(x => `<tr><td>${img(x.p)}</td><td>${esc(x.p.sku)}</td><td>${esc(x.p.name)}</td><td class="n">${fmtNum(x.fisico)}</td><td class="n${x.reservado ? ' res' : ''}">${fmtNum(x.reservado)}</td><td class="n"><b>${fmtNum(x.disponible)}</b></td><td><span class="st ${x.st[0]}">${x.st[1]}</span></td><td class="chk">[&nbsp;&nbsp;]&nbsp;Confirmado</td></tr>`).join('')}</tbody></table></div>
+    </div>`;
+  },
+  text() {
+    const reserved = getReservedBySku();
+    return [`*${DB.config.businessName || 'Inventario'}* · Inventario ${fmtDate(today())}`, ...DB.products.filter(p => p.active !== false).sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'es', { numeric: true })).map(p => { const v = invOf(p, reserved); return `[ ] ${p.sku} ${p.name}: F ${v.fisico} · R ${v.reservado} · D ${v.disponible}`; })].join('\n');
+  },
+  async share() {
+    const doc = await Logo.forDoc(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Inventario ${esc(today())}</title></head><body style="margin:0;font-family:system-ui,sans-serif">${InvPdf.html()}</body></html>`);
+    return shareDoc({ doc, name: `${fileSlug(DB.config.businessName || 'inventario')}-inventario-${today()}.html`, title: `Inventario ${fmtDate(today())}`, text: InvPdf.text().split('\n').slice(0, 1).join(''), preview: null });
+  },
+  open() { Preview.open({ title: 'Inventario', html: InvPdf.html(), wa: () => openWa(waLink('', InvPdf.text())), share: InvPdf.share }); }
+};
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
 const categoryOf = id => DB.products.find(p => p.id === id)?.category || 'General';
 // Valores únicos sin importar mayúsculas, tildes ni espacios; gana la forma más usada
@@ -3337,6 +3408,7 @@ const Catalog = {
   render(flashId) {
     const sum = fn => DB.products.reduce((t, p) => t + fn(p), 0);
     $('#kpiSkus').textContent = fmtNum(DB.products.length);
+    Catalog.reserved = getReservedBySku();
     $('#kpiUnits').textContent = fmtNum(sum(p => p.stockUnits));
     $('#kpiValue').textContent = fmtMoney(sum(p => p.stockUnits * p.avgCostUnit));
     $('#newPurchase').disabled = !DB.products.length;
@@ -3379,7 +3451,7 @@ const Catalog = {
     return `<tr class="${p.active ? '' : 'off'} ${flash ? 'flash' : ''}">
       <td class="wide"><div class="cell"><span class="thumb">${thumb(p)}</span><span>${esc(p.name)} ${Promos.current(p.id) ? '<span class="badge promo">Promo</span>' : ''}<small>${esc(p.category)}</small></span></div></td>
       <td><span class="badge sku">${esc(p.sku)}</span></td>
-      <td>${(([cls, label]) => `<span class="badge ${cls}" title="Punto de reorden: ${fmtNum(p.reorderPoint || 0)} uds">${label} · ${fmtNum(p.stockUnits)} uds</span>`)(stockLevel(p))}</td>
+      <td>${(([cls, label]) => `<span class="badge ${cls}" title="Punto de reorden: ${fmtNum(p.reorderPoint || 0)} uds">${label}</span> `)(stockLevel(p))}${invBadges(p, Catalog.reserved)}</td>
       <td><span class="badge ${p.active ? 'ok' : ''}">${p.active ? 'Activo' : 'Inactivo'}</span></td>
       <td class="num" data-label="Precio">${fmtMoney(p.listPrice)}</td>
       <td class="num" data-label="Costo prom.">${fmtMoney(p.avgCostUnit)}</td>
@@ -4060,7 +4132,7 @@ const Pos = {
             <div class="pick-img">${thumb(p)}</div>
             <b>${esc(p.name)}</b>
             <div class="pick-promo">${promo ? `<span class="badge promo">${Promos.text(promo)}</span>` : ''}</div>
-            <div class="pick-meta"><strong>${fmtMoney(p.listPrice)}</strong><span class="badge ${cls}">${p.stockUnits > 0 ? `${fmtNum(p.stockUnits)} uds` : label}</span></div>
+            <div class="pick-meta"><strong>${fmtMoney(p.listPrice)}</strong>${p.stockUnits > 0 ? invBadges(p, Pos.reserved()) : `<span class="badge ${cls}">${label}</span>`}</div>
             <div class="pick-ctl">${Pos.pickCtl(p)}</div>
           </article>`;
         }).join('')}</div>`).join('');
@@ -4234,6 +4306,16 @@ const Pos = {
     if (line) return Pos.step(line, 1);
     Pos.cart.push({ productId: id, qty: 1, promoOn: true, manualDiscType: 'none', manualDiscValue: '' });
     Pos.renderCart();
+    Pos.warnAvail(id);
+  },
+  // Reservado excluyendo la reserva que se está convirtiendo
+  reserved: () => getReservedBySku(Pos.res?.id),
+  warnAvail(productId) {
+    const p = Pos.product(productId);
+    if (!p) return;
+    const v = invOf(p, Pos.reserved());
+    const q = Pos.cart.filter(l => l.productId === productId).reduce((t, l) => t + (Number(l.qty) || 0), 0);
+    if (v.reservado && q > v.disponible) toast(`${p.name}: vendes ${fmtNum(q)} pero solo hay ${fmtNum(v.disponible)} disponibles (${fmtNum(v.reservado)} apartadas en reservas)`, 'error');
   },
   // Unidades del mismo producto en otras líneas (cobrada + bonificada comparten stock)
   other: line => Pos.cart.filter(l => l !== line && l.productId === line.productId).reduce((t, l) => t + (Number(l.qty) || 0), 0),
@@ -4244,6 +4326,7 @@ const Pos = {
     if (qty < 1) Pos.cart = Pos.cart.filter(l => l !== line);
     else line.qty = qty;
     Pos.renderCart();
+    if (delta > 0) Pos.warnAvail(line.productId);
   },
 
   loadSale(id) {
@@ -4770,6 +4853,9 @@ const Reservas = {
     if (!p || !(q >= 1)) return toast('Elige producto y cantidad', 'error');
     const ex = Reservas.draft.find(i => i.productId === p.id);
     ex ? (ex.qty += q) : Reservas.draft.push({ productId: p.id, name: p.name, qty: q });
+    const v = invOf(p, getReservedBySku(Reservas.editing));
+    const tot = (ex ?? Reservas.draft.at(-1)).qty;
+    if (tot > v.disponible) toast(`${p.name}: apartas ${fmtNum(tot)} pero solo hay ${fmtNum(v.disponible)} disponibles (físico ${fmtNum(v.fisico)}, reservado ${fmtNum(v.reservado)})`, 'error');
     f.pickQty.value = 1;
     Reservas.lines();
   },
@@ -5227,6 +5313,7 @@ const Sales = {
         <div><strong>${esc(s.customerName)}</strong><br>${esc(s.phone)}<br>${esc(s.address)}</div>
         ${!open || s.status === 'paid' ? `<div>${Sales.badge(s)} ${s.deliveredAt ? `<span class="badge ok">Entregado ${fmtDate(s.deliveredAt)}</span>` : open ? '<button type="button" class="btn sm no-print" id="markDelivered">Marcar entregado</button>' : ''}</div>` : `<div><label class="field no-print">Estado<select id="saleStatus">${['pending', 'delivered'].map(k => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${STATUS[k]}</option>`).join('')}</select></label><span class="print-only">${Sales.badge(s)}</span></div>`}
       </div>
+      ${live(s) && can('void_sale') ? `<label class="field no-print">Vendedor / Repartidor<select id="saleSellerEdit"${s.commissionSettled ? ' disabled title="Comisión liquidada: no se puede reasignar"' : ''}>${[...DB.users.filter(u => u.active !== false), ...(DB.users.some(u => u.id === s.operatorUserId) || !s.operatorUserId ? [] : [{ id: s.operatorUserId, name: `${s.operatorName || 'Usuario'} (inactivo)` }])].map(u => `<option value="${esc(u.id)}"${u.id === s.operatorUserId ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}${s.operatorUserId ? '' : '<option value="" selected>— Sin asignar —</option>'}</select></label>` : ''}
       ${open && can('void_sale') ? `<div class="pair no-print"><label class="field">Fecha de venta<input type="date" id="saleDateEdit" value="${esc(ymd(s.date))}"${s.commissionSettled ? ' disabled title="Comisión liquidada: fecha bloqueada"' : ''}></label><label class="field">Fecha de entrega<input type="date" id="saleDeliveryEdit" value="${esc(ymd(s.deliveredAt) || '')}"></label></div>` : ''}
       ${can('manage') ? `<p class="sync-note no-print">${s.syncStatus === 'synced' ? 'Sincronizada con Google Sheets' : DB.config.scriptUrl ? 'Pendiente de sincronizar' : 'Guardada solo en este dispositivo'} · Tx ${esc(s.clientTxId)}</p>` : ''}
       ${open ? '' : `<p class="alert">Anulada el ${fmtDate(s.voidedAt.slice(0, 10))}: ${esc(s.voidReason)}. El stock fue devuelto.${s.paidTotal > 0 ? ` Se habían cobrado ${fmtMoney(s.paidTotal)}; la devolución al cliente se gestiona aparte.` : ''}</p>`}
@@ -5342,6 +5429,23 @@ const Sales = {
     })) return;
     Sales.renderDetail();
     toast('Fecha de venta actualizada');
+  },
+  // Reasigna vendedor/repartidor (operatorUserId/operatorName) y recalcula la comisión con el helper existente
+  setSeller(userId) {
+    const old = DB.sales.find(x => x.id === Sales.id);
+    const u = DB.users.find(x => x.id === userId);
+    if (!old || !u || old.operatorUserId === userId) return Sales.renderDetail();
+    if (old.commissionSettled) { toast('Comisión liquidada: no se puede reasignar', 'error'); return Sales.renderDetail(); }
+    const c = calcCommission(old, ruleSource(old, DB.config));
+    if (!commitState({
+      action: 'void_sale',
+      patch: () => { DB.sales = DB.sales.map(x => x.id === old.id ? { ...x, operatorUserId: u.id, operatorName: u.name, netBase: c.netBase, commissionAmount: c.commissionAmount, syncStatus: 'pending_sync' } : x); },
+      audit: [audit('sales', old.id, 'reassign_seller', `Vendedor/Repartidor ${old.operatorName || 'sin asignar'} → ${u.name} · comisión ${fmtMoney(old.commissionAmount)} → ${fmtMoney(c.commissionAmount)}`)],
+      sync: [['save', 'sales', old.id]],
+      affected: ['sales', 'commissions', 'dashboard', 'mine']
+    })) return;
+    Sales.renderDetail();
+    toast(`Asignada a ${u.name} · comisión ${fmtMoney(c.commissionAmount)}`);
   },
   // Fecha de entrega: usa la columna existente deliveredAt (vacío = sin entregar)
   setDelivery(v) {
@@ -5503,6 +5607,7 @@ $('#saleDetail').addEventListener('submit', e => { if (e.target.id === 'saleNote
 $('#saleDetail').addEventListener('change', e => {
   if (e.target.id === 'saleDateEdit') return Sales.setDate(e.target.value);
   if (e.target.id === 'saleDeliveryEdit') return Sales.setDelivery(e.target.value);
+  if (e.target.id === 'saleSellerEdit') return Sales.setSeller(e.target.value);
   if (e.target.dataset.payDate) return Sales.setPayDate(e.target.dataset.payDate, e.target.value);
   if (e.target.id === 'saleStatus') Sales.patch({ status: e.target.value, deliveredAt: e.target.value === 'delivered' ? today() : '' }, 'Estado actualizado'); });
 
@@ -6635,6 +6740,7 @@ const Dashboard = {
 $('#dashFrom').value = addDays(today(), -29);
 ['#bpFrom', '#bpTo'].forEach(id => $(id).addEventListener('change', ByProduct.render));
 $('#bpExport').addEventListener('click', ByProduct.export);
+$('#invPdf').addEventListener('click', InvPdf.open);
 $('#buyTabs').addEventListener('click', e => { const t = e.target.closest('[data-buytab]')?.dataset.buytab; if (t) { DashBuy.tab = t; DashBuy.render(); } });
 $('#buyGrain').addEventListener('change', DashBuy.render);
 $('#buyCsv').addEventListener('click', DashBuy.csv);
