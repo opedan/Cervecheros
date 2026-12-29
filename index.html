@@ -3555,9 +3555,31 @@ const PL = {
     const shipOut = sum(DB.expenses.filter(x => !x.voided && ym(x.date) === k && /env[ií]o|repart/i.test(`${x.category} ${x.note}`)), x => x.amount);
     const shipNet = round2(shipIn - shipOut);
     const exps = DB.expenses.filter(x => !x.voided && ym(x.date) === k);
-    const opex = round2(sum(exps, x => x.amount) - shipOut);
+    // Intereses / gasto financiero: gastos con esa categoría o nota + porción de interés de abonos a deudas (el capital no entra al P&L)
+    const isFin = x => /inter[eé]s|gasto\s*financiero/i.test(`${x.category} ${x.note}`);
+    const finExp = sum(exps.filter(isFin), x => x.amount);
+    const loanInt = PL.loanInterest(k);
+    const interest = round2(finExp + loanInt);
+    const opex = round2(sum(exps.filter(x => !isFin(x)), x => x.amount) - shipOut);
     const op = round2(grossProfit - bonis - commissions + shipNet - opex);
-    return { k, sales, closed, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
+    const netIncome = round2(op - interest);
+    return { interest, finExp, loanInt, netIncome, k, sales, closed, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
+  },
+  // Interés pagado en el mes por préstamos que debemos (payable): cada abono cubre cuotas en orden y se prorratea interés/capital
+  loanInterest(k) {
+    let total = 0;
+    DB.loans.filter(l => l.direction === 'payable' && l.status !== 'voided').forEach(l => {
+      try {
+      const split = loanSplit(l);
+      const cuotas = Array.from({ length: Number(l.installments) || 0 }, (_, i) => { const amount = i === l.installments - 1 ? Number(l.cuotaFinal) || 0 : Number(l.cuotaBase) || 0; return { amount, interest: Math.min(amount, split[i] ?? 0), left: amount }; });
+      loanPays(l.id).forEach(p => {
+        let amt = money(p.amount), int = 0;
+        for (const c of cuotas) { if (amt <= 0) break; const cov = Math.min(c.left, amt); if (cov <= 0) continue; int += c.amount > 0 ? cov * c.interest / c.amount : 0; c.left = money(c.left - cov); amt = money(amt - cov); }
+        if (ym(p.paidAt) === k) total += int;
+      });
+      } catch { /* préstamo con datos incompletos: no suma interés */ }
+    });
+    return round2(total);
   },
   open() {
     if (!guard('view_costs')) return;
@@ -3580,14 +3602,16 @@ const PL = {
       ${row('(−) Comisiones devengadas', -p.commissions, '', `Solo pedidos entregados y sin saldo (${fmtNum(p.closed.length)}); sin precuentas, reservas, pendientes ni anuladas`)}
       ${row('(+) Ingresos por envío', p.shipIn, '', `${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
       ${p.shipOut ? `${row('(−) Costo de envío', -p.shipOut, '', 'Gastos con «envío» o «repartidor» en la nota')}${row('Envío neto', p.shipNet, 'sub')}` : ''}
-      ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))}` : 'Sin gastos registrados')}
-      ${row('Utilidad operativa', p.op, 'tot', p.net > 0 ? `${(p.op / p.net * 100).toFixed(1)}% de venta neta` : '')}
+      ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))} · sin intereses` : 'Sin gastos registrados')}
+      ${row('Utilidad operativa', p.op, 'sub', p.net > 0 ? `${(p.op / p.net * 100).toFixed(1)}% de venta neta · margen del negocio` : 'margen del negocio')}
+      ${row('(−) Intereses / Gasto financiero', -p.interest, '', `Préstamos que debes ${fmtMoney(p.loanInt)} (solo interés) + gastos de interés ${fmtMoney(p.finExp)} · el capital va fuera del P&L`)}
+      ${row('Utilidad neta', p.netIncome, 'tot', p.net > 0 ? `${(p.netIncome / p.net * 100).toFixed(1)}% de venta neta · después del costo de fondeo` : 'después del costo de fondeo')}
     </div>`;
     const onlyFuel = p.cats.length === 1 && p.cats[0] === EXP_CATS[0];
     $('#plCoverage').hidden = !(onlyFuel || !p.exps.length || p.cats.length < 2);
     $('#plCoverage').textContent = !p.exps.length ? 'Cobertura de gastos: no hay OPEX registrado este mes; la utilidad operativa puede estar sobreestimada.' : onlyFuel ? 'Cobertura de gastos parcial: solo hay Combustible / Gasolina registrado este mes.' : `Cobertura de gastos parcial: solo ${p.cats.length} categoría registrada este mes.`;
     const months = monthsBack(6, $('#plMonth').value).map(PL.calc);
-    $('#plCompare').innerHTML = `<thead><tr><th>Mes</th><th class="num">Venta neta</th><th class="num">TS %</th><th class="num">OPEX</th><th class="num">Utilidad</th></tr></thead><tbody>${months.map(m => `<tr><td>${esc(monthLabel(m.k))}</td><td class="num">${fmtMoney(m.net)}</td><td class="num">${(m.tsPct * 100).toFixed(1)}%</td><td class="num">${fmtMoney(m.opex)}</td><td class="num${m.op < 0 ? ' neg' : ''}">${fmtMoney(m.op)}</td></tr>`).join('')}</tbody>`;
+    $('#plCompare').innerHTML = `<thead><tr><th>Mes</th><th class="num">Venta neta</th><th class="num">TS %</th><th class="num">OPEX</th><th class="num">Util. operativa</th><th class="num">Intereses</th><th class="num">Util. neta</th></tr></thead><tbody>${months.map(m => `<tr><td>${esc(monthLabel(m.k))}</td><td class="num">${fmtMoney(m.net)}</td><td class="num">${(m.tsPct * 100).toFixed(1)}%</td><td class="num">${fmtMoney(m.opex)}</td><td class="num${m.op < 0 ? ' neg' : ''}">${fmtMoney(m.op)}</td><td class="num">${fmtMoney(m.interest)}</td><td class="num${m.netIncome < 0 ? ' neg' : ''}">${fmtMoney(m.netIncome)}</td></tr>`).join('')}</tbody>`;
     const act = DB.loans.filter(l => l.status === 'active');
     const lr = round2(act.filter(l => l.direction === 'receivable').reduce((t, l) => t + (Number(l.balance) || 0), 0));
     const lp = round2(act.filter(l => l.direction === 'payable').reduce((t, l) => t + (Number(l.balance) || 0), 0));
