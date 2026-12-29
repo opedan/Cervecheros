@@ -323,7 +323,7 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 .menu-list{display:grid;gap:2px;max-height:240px;overflow-y:auto;margin-top:6px}
 .menu-list label{display:flex;align-items:center;gap:8px;min-height:40px;border-bottom:1px solid var(--line);font-size:.9rem}
 .menu-list label span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.menu-canvas{width:100%;height:auto;border-radius:12px;border:1px solid var(--line);background:#222}
+.menu-canvas{width:100%;height:auto;border-radius:12px;border:1px solid var(--line);background:#12100E}
 .menu-foot{display:grid;grid-template-columns:1fr 1fr;gap:10px}.menu-foot .btn{min-height:48px}
 .menu-promo-only{font-size:.85rem}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
@@ -1469,10 +1469,9 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
   <div class="modal-body menu-body">
     <div class="pair">
-      <label class="field">Tema<select id="menuTheme"><option value="dark">Oscuro ámbar</option><option value="amber">Ámbar</option><option value="cream">Crema</option></select></label>
-      <label class="field">Badge de temporada<input id="menuSeason" maxlength="28" placeholder="Ej. Happy New Year" autocomplete="off"></label>
+      <label class="field">Subtítulo de temporada<input id="menuSeason" maxlength="40" placeholder="Ej. Happy New Year" autocomplete="off"></label>
+      <label class="field">Vigencia (opcional)<input id="menuValid" maxlength="40" placeholder="Ej. Válido del 1 al 15 de enero" autocomplete="off"></label>
     </div>
-    <label class="field">Pie<input id="menuFoot" maxlength="90" autocomplete="off"></label>
     <label class="check"><input type="checkbox" id="menuOnlyPromo"> Solo promos activas</label>
     <details class="menu-pick" open><summary>Productos incluidos <span class="badge" id="menuN">0</span></summary>
       <input type="search" id="menuQ" placeholder="Buscar SKU o producto" autocomplete="off">
@@ -4105,11 +4104,8 @@ const Concile = {
 // ===== Menú exportable (PNG / PDF) desde Catálogo: usa SKUs, fotos, precios y promos vigentes =====
 const MenuGen = {
   sel: new Set(), img: {}, W: 1080,
-  themes: {
-    dark: { bg1: '#1d1a14', bg2: '#3a2a12', card: '#fff8e7', ink: '#1d1a14', accent: '#f2a93b', sub: '#7a6a50', head: '#fff8e7' },
-    amber: { bg1: '#c9781e', bg2: '#f2a93b', card: '#fffaf0', ink: '#2b1d0c', accent: '#7a1f12', sub: '#7a5a30', head: '#fffaf0' },
-    cream: { bg1: '#f6ecd6', bg2: '#e8d3a8', card: '#ffffff', ink: '#2b2418', accent: '#c4511f', sub: '#8a7a5a', head: '#2b2418' }
-  },
+  C: { bg: '#12100E', ink: '#F5EFE6', gold: '#E5A93C', mute: '#9A8F80', line: 'rgba(245,239,230,.14)' },
+  FOOT: 'Precios válidos presentando envase vacío · No incluye costo de envío',
   // Precio vigente y etiqueta de la promo activa (unit_price / volume_pct). Sin promo: solo el precio de lista
   price(p) {
     const pr = Promos.current(p.id);
@@ -4128,7 +4124,6 @@ const MenuGen = {
     const promoOnly = $('#menuPromoOnly').checked;
     $('#menuOnlyPromo').checked = promoOnly;
     MenuGen.sel = new Set(Catalog.sorted().filter(p => p.active !== false && (!q || norm(`${p.sku} ${p.name} ${p.category ?? ''}`).includes(q)) && (!promoOnly || MenuGen.price(p).promo)).map(p => p.id));
-    if (!$('#menuFoot').value) $('#menuFoot').value = 'Precios válidos presentando envase vacío · No incluye costo de envío';
     $('#menuQ').value = '';
     MenuGen.list();
     $('#menuModal').showModal();
@@ -4154,50 +4149,64 @@ const MenuGen = {
       im.src = url;
     });
   },
+  // Nombre base + presentación/volumen (ej. "Pilsener" + "lata 355ml")
+  split(n) { const m = String(n || '').match(/^(.*?)\s+((?:lata|botella|litro|lit|caja|six|pack|\d+(?:[.,]\d+)?\s?(?:ml|l|lt|oz|cc|uds?))\b.*)$/i); return m && m[1] ? [m[1], m[2]] : [String(n || ''), '']; },
+  groups(items) {
+    const promo = items.filter(p => MenuGen.price(p).promo), rest = items.filter(p => !MenuGen.price(p).promo), g = new Map();
+    rest.forEach(p => { const c = String(p.category || 'Otros').trim() || 'Otros'; g.has(c) || g.set(c, []); g.get(c).push(p); });
+    return [...(promo.length ? [['Promociones', promo, true]] : []), ...[...g].sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([c, l]) => [c, l, false])];
+  },
   async draw(noImages = false) {
-    const items = MenuGen.items();
-    const T = MenuGen.themes[$('#menuTheme').value] ?? MenuGen.themes.dark;
-    const W = MenuGen.W, cols = items.length > 4 ? 3 : 2, pad = 48, gap = 24;
-    const cw = (W - pad * 2 - gap * (cols - 1)) / cols, ch = Math.round(cw * (cols === 3 ? 1.42 : 1.1));
-    const rows = Math.max(1, Math.ceil(items.length / cols));
-    const top = 330, H = top + rows * (ch + gap) + 150;
+    const items = MenuGen.items(), C = MenuGen.C, W = MenuGen.W, pad = 96, RH = 78, groups = MenuGen.groups(items);
+    const season = $('#menuSeason').value.trim(), valid = $('#menuValid').value.trim();
+    const head = 330 + (season ? 40 : 0), body = groups.reduce((a, [, l]) => a + 120 + l.length * RH, 0);
+    const H = Math.max(1350, head + body + 200);
     const k = $('#menuCanvas'); k.width = W; k.height = H;
     const x = k.getContext('2d');
-    const F = (w, z) => `${w} ${z}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
-    const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
-    const fit = (t, w, z, wt) => { let s2 = z; x.font = F(wt, s2); while (x.measureText(t).width > w && s2 > 14) { s2--; x.font = F(wt, s2); } };
-    const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, T.bg1); g.addColorStop(1, T.bg2); x.fillStyle = g; x.fillRect(0, 0, W, H);
-    x.fillStyle = 'rgba(255,255,255,.06)'; for (let i = 0; i < 26; i++) { x.beginPath(); x.arc((i * 197) % W, (i * 89) % 300 + 20, 8 + (i % 5) * 6, 0, Math.PI * 2); x.fill(); }
-    // logo o nombre del negocio
+    const F = (w, z, serif) => `${w} ${z}px ${serif ? 'Georgia, "Times New Roman", serif' : 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'}`;
+    const track = (t, X, Y, sp, align = 'left') => { const w = [...t].reduce((a, ch) => a + x.measureText(ch).width + sp, -sp); let cx = align === 'center' ? X - w / 2 : X; for (const ch of t) { x.fillText(ch, cx, Y); cx += x.measureText(ch).width + sp; } return w; };
+    // cifras tabulares: cada dígito ocupa el ancho de "0", alineado a la derecha
+    const tab = (t, R, Y) => { const dw = x.measureText('0').width; let cx = R; for (const ch of [...t].reverse()) { const w = /\d/.test(ch) ? dw : x.measureText(ch).width; cx -= w; x.fillText(ch, cx + (w - x.measureText(ch).width) / 2, Y); } return R - cx; };
+    const fit = (t, w, z, wt, serif) => { let q = z; x.font = F(wt, q, serif); while (x.measureText(t).width > w && q > 16) x.font = F(wt, --q, serif); };
+    const rule = (Y, a = pad, b = W - pad, col = C.line, lw = 1) => { x.strokeStyle = col; x.lineWidth = lw; x.beginPath(); x.moveTo(a, Y); x.lineTo(b, Y); x.stroke(); };
+    x.textBaseline = 'alphabetic'; x.fillStyle = C.bg; x.fillRect(0, 0, W, H);
     let logoOk = false;
-    if (!noImages) { const lu = Logo.dataUrl || Logo.url || (typeof logoSrc === 'function' ? logoSrc() : ''); const li = await MenuGen.loadImg(lu); if (li) { const hh = 190, ww = li.width * hh / li.height; x.drawImage(li, (W - ww) / 2, 30, ww, hh); logoOk = true; } }
-    if (!logoOk) { x.fillStyle = T.head; fit(DB.config.businessName || 'Cervecheros', W - 200, 84, 900); const t2 = DB.config.businessName || 'Cervecheros'; x.fillText(t2, (W - x.measureText(t2).width) / 2, 150); }
-    const season = $('#menuSeason').value.trim();
-    if (season) { x.font = F(900, 30); const sw = x.measureText(season.toUpperCase()).width + 60; rr((W - sw) / 2, 238, sw, 56, 28); x.fillStyle = T.accent; x.fill(); x.fillStyle = '#fff'; x.fillText(season.toUpperCase(), (W - sw) / 2 + 30, 277); }
-    for (let i = 0; i < items.length; i++) {
-      const p = items[i], pr = MenuGen.price(p);
-      const cx = pad + (i % cols) * (cw + gap), cy = top + Math.floor(i / cols) * (ch + gap);
-      x.save(); x.shadowColor = 'rgba(0,0,0,.25)'; x.shadowBlur = 18; x.shadowOffsetY = 6; rr(cx, cy, cw, ch, 26); x.fillStyle = T.card; x.fill(); x.restore();
-      const ih = ch * 0.56;
-      const im = noImages ? null : await MenuGen.loadImg(normalizeDriveImageUrl(p.photoUrl || p.imageRef || ''));
-      if (im) { const sc = Math.min((cw - 40) / im.width, (ih - 30) / im.height); const iw = im.width * sc, ih2 = im.height * sc; x.drawImage(im, cx + (cw - iw) / 2, cy + 20 + (ih - 30 - ih2) / 2, iw, ih2); }
-      else { x.fillStyle = 'rgba(0,0,0,.06)'; rr(cx + cw / 2 - 60, cy + ih / 2 - 60, 120, 120, 60); x.fill(); x.fillStyle = T.sub; x.font = F(900, 64); const c0 = (p.name || '?')[0].toUpperCase(); x.fillText(c0, cx + cw / 2 - x.measureText(c0).width / 2, cy + ih / 2 + 22); }
-      if (pr.promo) { x.font = F(900, 22); const bw = x.measureText('PROMO').width + 28; rr(cx + 14, cy + 14, bw, 40, 12); x.fillStyle = '#d62828'; x.fill(); x.fillStyle = '#fff'; x.fillText('PROMO', cx + 28, cy + 42); }
-      x.fillStyle = T.ink; fit(p.name, cw - 32, 30, 800); x.fillText(p.name, cx + 16, cy + ih + 30);
-      let py = cy + ch - 28;
-      if (pr.promo) { x.fillStyle = T.sub; x.font = F(600, 24); const tl = pr.listLabel; x.fillText(tl, cx + 16, py - 56); const tw = x.measureText(tl).width; x.strokeStyle = '#d62828'; x.lineWidth = 3; x.beginPath(); x.moveTo(cx + 14, py - 64); x.lineTo(cx + 18 + tw, py - 64); x.stroke(); }
-      x.fillStyle = pr.promo ? '#d62828' : T.accent === '#f2a93b' ? '#9a5b00' : T.accent; fit(pr.label, cw - 32, 54, 900); x.fillText(pr.label, cx + 16, py);
+    if (!noImages) { const li = await MenuGen.loadImg(Logo.dataUrl || Logo.url || logoSrc()); if (li) { const hh = 170, ww = Math.min(W - pad * 2, li.width * hh / li.height), h2 = li.height * ww / li.width; x.drawImage(li, (W - ww) / 2, 70 + (hh - h2) / 2, ww, h2); logoOk = true; } }
+    const bn = DB.config.businessName || 'Cervecheros';
+    if (!logoOk) { x.fillStyle = C.ink; x.font = F(400, 88, true); track(bn.toUpperCase(), W / 2, 190, 10, 'center'); }
+    let y = 270;
+    if (season) { x.fillStyle = C.gold; x.font = F(400, 30, true); x.font = `italic ${x.font}`; const sw = x.measureText(season).width; x.fillText(season, (W - sw) / 2, y + 6); y += 40; }
+    rule(y + 18, W / 2 - 70, W / 2 + 70, C.gold, 2); x.fillStyle = C.gold; x.beginPath(); x.arc(W / 2, y + 18, 5, 0, Math.PI * 2); x.fill();
+    y = head + 20;
+    for (const [cat, list, isPromo] of groups) {
+      x.font = F(700, 24); x.fillStyle = isPromo ? C.gold : C.ink; const tw = track(cat.toUpperCase(), pad, y, 7);
+      rule(y - 8, pad + tw + 24, W - pad, isPromo ? 'rgba(229,169,60,.45)' : C.line);
+      y += 30;
+      for (const p of list) {
+        const pr = MenuGen.price(p), [nm, pres] = MenuGen.split(p.name);
+        y += RH - 22;
+        x.font = F(700, 40); const pw = (() => { x.fillStyle = pr.promo ? C.gold : C.ink; return tab(pr.label, W - pad, y); })();
+        let left = W - pad - pw - 20;
+        if (pr.promo) { x.font = F(500, 26); x.fillStyle = C.mute; const lw = tab(pr.listLabel, left, y - 2); rule(y - 11, left - lw - 2, left + 2, C.mute, 2); left -= lw + 22; }
+        const maxN = left - pad - (pr.promo ? 120 : 10);
+        fit(nm, maxN, 34, 600); x.fillStyle = C.ink; x.fillText(nm, pad, y); let nx = pad + x.measureText(nm).width + 12;
+        if (pres) { x.font = F(400, 24); x.fillStyle = C.mute; const pt = x.measureText(pres).width; if (nx + pt < left - (pr.promo ? 120 : 10)) { x.fillText(pres, nx, y); nx += pt + 14; } }
+        if (pr.promo) { x.font = F(700, 16); const bt = 'PROMO', bw = track(bt, 0, -99, 3) + 20; x.strokeStyle = C.gold; x.lineWidth = 1.5; x.beginPath(); x.roundRect ? x.roundRect(nx, y - 27, bw, 28, 14) : x.rect(nx, y - 27, bw, 28); x.stroke(); x.fillStyle = C.gold; track(bt, nx + 10, y - 7, 3); }
+        rule(y + 22, pad, W - pad, 'rgba(245,239,230,.06)');
+        y += 22;
+      }
+      y += 64;
     }
-    const foot = $('#menuFoot').value.trim();
-    rr(pad, H - 120, W - pad * 2, 80, 22); x.fillStyle = 'rgba(0,0,0,.35)'; x.fill();
-    x.fillStyle = '#fff'; fit(foot, W - pad * 2 - 40, 26, 700); x.fillText(foot, (W - x.measureText(foot).width) / 2, H - 70);
+    rule(H - 150, pad, W - pad, C.gold, 1);
+    x.fillStyle = C.ink; fit(MenuGen.FOOT, W - pad * 2, 24, 500); const fw = x.measureText(MenuGen.FOOT).width; x.fillText(MenuGen.FOOT, (W - fw) / 2, H - 100);
+    if (valid) { x.fillStyle = C.mute; x.font = `italic ${F(400, 22, true)}`; const vw = x.measureText(valid).width; x.fillText(valid, (W - vw) / 2, H - 62); }
     $('#menuNote').textContent = items.length ? `${fmtNum(items.length)} producto(s) · ${fmtNum(items.filter(p => MenuGen.price(p).promo).length)} con promo vigente` : 'Marca al menos un producto.';
     return k;
   },
   async blob() {
     let k = await MenuGen.draw();
     try { return await new Promise((res, rej) => { try { k.toBlob(b => (b ? res(b) : rej(new Error('blob'))), 'image/png'); } catch (e) { rej(e); } }); }
-    catch { toast('Algunas fotos no permiten exportarse: se usa la inicial del producto', 'error'); k = await MenuGen.draw(true); return new Promise(res => k.toBlob(res, 'image/png')); }
+    catch { toast('El logo no permite exportarse: se usa el nombre del negocio', 'error'); k = await MenuGen.draw(true); return new Promise(res => k.toBlob(res, 'image/png')); }
   },
   name: ext => `${fileSlug(DB.config.businessName || 'menu')}-menu-${today()}.${ext}`,
   async png() {
@@ -8021,8 +8030,8 @@ $('#pmList').addEventListener('change', e => { const i = e.target.dataset.pmOn; 
 $('#pmList').addEventListener('click', e => { const i = e.target.closest('[data-pm-del]')?.dataset.pmDel; if (i !== undefined) PayM.del(Number(i)); });
 $('#invPdf').addEventListener('click', InvPdf.open);
 $('#menuOpen').addEventListener('click', MenuGen.open);
-['#menuTheme', '#menuOnlyPromo'].forEach(k => $(k).addEventListener('change', () => { MenuGen.list(); MenuGen.draw(); }));
-['#menuSeason', '#menuFoot'].forEach(k => $(k).addEventListener('input', () => MenuGen.draw()));
+['#menuOnlyPromo'].forEach(k => $(k).addEventListener('change', () => { MenuGen.list(); MenuGen.draw(); }));
+['#menuSeason', '#menuValid'].forEach(k => $(k).addEventListener('input', () => MenuGen.draw()));
 $('#menuQ').addEventListener('input', MenuGen.list);
 $('#menuList').addEventListener('change', e => { const id = e.target.dataset.menu; if (!id) return; e.target.checked ? MenuGen.sel.add(id) : MenuGen.sel.delete(id); $('#menuN').textContent = MenuGen.items().length; MenuGen.draw(); });
 $('#menuAll').addEventListener('click', () => { const q = norm($('#menuQ').value.trim()); MenuGen.pool().filter(p => !q || norm(`${p.sku} ${p.name}`).includes(q)).forEach(p => MenuGen.sel.add(p.id)); MenuGen.list(); MenuGen.draw(); });
