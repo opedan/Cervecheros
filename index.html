@@ -318,6 +318,14 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 #posCustomer #custSuggest{position:relative;z-index:6}
 .tcopy{display:grid;gap:8px}
 .tcopy .field{gap:4px}
+.menu-body{display:block!important}.menu-body>*+*{margin-top:12px}
+.menu-pick{border:1px solid var(--line);border-radius:12px;padding:0 10px 10px}.menu-pick>summary{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer}
+.menu-list{display:grid;gap:2px;max-height:240px;overflow-y:auto;margin-top:6px}
+.menu-list label{display:flex;align-items:center;gap:8px;min-height:40px;border-bottom:1px solid var(--line);font-size:.9rem}
+.menu-list label span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-canvas{width:100%;height:auto;border-radius:12px;border:1px solid var(--line);background:#222}
+.menu-foot{display:grid;grid-template-columns:1fr 1fr;gap:10px}.menu-foot .btn{min-height:48px}
+.menu-promo-only{font-size:.85rem}
 .sku-ex{border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .sku-ex summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600}
 .sku-ex-q{width:100%;margin:0 0 6px}
@@ -922,6 +930,8 @@ tr.void td:not(:last-child){text-decoration:line-through}
       <div class="actions">
         <button type="button" class="btn" id="exportProducts">Exportar</button>
         <button type="button" class="btn" id="openProductDetail">Detalle productos</button>
+        <button type="button" class="btn primary" id="menuOpen">Generar menú</button>
+        <label class="check menu-promo-only"><input type="checkbox" id="menuPromoOnly"> Solo promos</label>
         <button type="button" class="btn" id="invPdf">PDF Inventario</button>
         <button type="button" class="btn" id="invCount">Enviar conteo (WhatsApp / Checklist)</button>
         <button type="button" class="btn" id="invConcile">Conciliar conteo</button>
@@ -1452,6 +1462,31 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
 </dialog>
 
+<dialog class="modal drawer" id="menuModal" aria-labelledby="menuTitle">
+  <div class="modal-head">
+    <h2 id="menuTitle">Menú exportable</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="modal-body menu-body">
+    <div class="pair">
+      <label class="field">Tema<select id="menuTheme"><option value="dark">Oscuro ámbar</option><option value="amber">Ámbar</option><option value="cream">Crema</option></select></label>
+      <label class="field">Badge de temporada<input id="menuSeason" maxlength="28" placeholder="Ej. Happy New Year" autocomplete="off"></label>
+    </div>
+    <label class="field">Pie<input id="menuFoot" maxlength="90" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" id="menuOnlyPromo"> Solo promos activas</label>
+    <details class="menu-pick" open><summary>Productos incluidos <span class="badge" id="menuN">0</span></summary>
+      <input type="search" id="menuQ" placeholder="Buscar SKU o producto" autocomplete="off">
+      <div class="btn-row"><button type="button" class="btn sm" id="menuAll">Todos visibles</button><button type="button" class="btn sm" id="menuNone">Ninguno</button></div>
+      <div class="menu-list" id="menuList"></div>
+    </details>
+    <canvas id="menuCanvas" class="menu-canvas" aria-label="Vista previa del menú"></canvas>
+    <p class="sync-note" id="menuNote"></p>
+  </div>
+  <div class="modal-foot doc-actions menu-foot">
+    <button type="button" class="btn" id="menuPdf">Exportar PDF</button>
+    <button type="button" class="btn primary" id="menuPng">Exportar PNG (WhatsApp)</button>
+  </div>
+</dialog>
 <dialog class="modal drawer" id="concModal" aria-labelledby="concTitle">
   <div class="modal-head">
     <h2 id="concTitle">Conciliar conteo</h2>
@@ -3558,8 +3593,9 @@ const PL = {
     // Intereses / gasto financiero: gastos con esa categoría o nota + porción de interés de abonos a deudas (el capital no entra al P&L)
     const isFin = x => /inter[eé]s|gasto\s*financiero/i.test(`${x.category} ${x.note}`);
     const finExp = sum(exps.filter(isFin), x => x.amount);
-    const loanInt = PL.loanInterest(k);
-    const interest = round2(finExp + loanInt);
+    // Solo interés pagado y registrado como gasto (evita doble conteo con préstamos); capital fuera del P&L
+    const loanInt = 0;
+    const interest = round2(finExp);
     const opex = round2(sum(exps.filter(x => !isFin(x)), x => x.amount) - shipOut);
     const op = round2(grossProfit - bonis - commissions + shipNet - opex);
     const netIncome = round2(op - interest);
@@ -3604,7 +3640,7 @@ const PL = {
       ${p.shipOut ? `${row('(−) Costo de envío', -p.shipOut, '', 'Gastos con «envío» o «repartidor» en la nota')}${row('Envío neto', p.shipNet, 'sub')}` : ''}
       ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))} · sin intereses` : 'Sin gastos registrados')}
       ${row('Utilidad operativa', p.op, 'sub', p.net > 0 ? `${(p.op / p.net * 100).toFixed(1)}% de venta neta · margen del negocio` : 'margen del negocio')}
-      ${row('(−) Intereses / Gasto financiero', -p.interest, '', `Préstamos que debes ${fmtMoney(p.loanInt)} (solo interés) + gastos de interés ${fmtMoney(p.finExp)} · el capital va fuera del P&L`)}
+      ${row('(−) Intereses / Gasto financiero', -p.interest, '', `Intereses pagados registrados en gastos${p.interest ? '' : ' (ninguno este mes)'} · el capital de préstamos va fuera del P&L`)}
       ${row('Utilidad neta', p.netIncome, 'tot', p.net > 0 ? `${(p.netIncome / p.net * 100).toFixed(1)}% de venta neta · después del costo de fondeo` : 'después del costo de fondeo')}
     </div>`;
     const onlyFuel = p.cats.length === 1 && p.cats[0] === EXP_CATS[0];
@@ -4066,6 +4102,120 @@ const Concile = {
   set();
   try { new ResizeObserver(set).observe(bar); } catch { addEventListener('resize', set); }
 })();
+// ===== Menú exportable (PNG / PDF) desde Catálogo: usa SKUs, fotos, precios y promos vigentes =====
+const MenuGen = {
+  sel: new Set(), img: {}, W: 1080,
+  themes: {
+    dark: { bg1: '#1d1a14', bg2: '#3a2a12', card: '#fff8e7', ink: '#1d1a14', accent: '#f2a93b', sub: '#7a6a50', head: '#fff8e7' },
+    amber: { bg1: '#c9781e', bg2: '#f2a93b', card: '#fffaf0', ink: '#2b1d0c', accent: '#7a1f12', sub: '#7a5a30', head: '#fffaf0' },
+    cream: { bg1: '#f6ecd6', bg2: '#e8d3a8', card: '#ffffff', ink: '#2b2418', accent: '#c4511f', sub: '#8a7a5a', head: '#2b2418' }
+  },
+  // Precio vigente y etiqueta de la promo activa (unit_price / volume_pct). Sin promo: solo el precio de lista
+  price(p) {
+    const pr = Promos.current(p.id);
+    const lp = Number(p.listPrice) || 0;
+    if (!pr) return { lp, now: lp, label: fmtMoney(lp), promo: false };
+    const n = Math.max(1, Number(pr.minUnits) || 1);
+    const raw = pr.type === 'volume_pct' ? lp * (1 - (Number(pr.value) || 0) / 100) : Number(pr.value) || 0;
+    const unit = round2(raw);
+    if (!(unit < lp)) return { lp, now: lp, label: fmtMoney(lp), promo: false };
+    return { lp, now: unit, label: n > 1 ? `${n} x ${fmtMoney(round2(raw * n))}` : fmtMoney(unit), listLabel: n > 1 ? `${n} x ${fmtMoney(round2(lp * n))}` : fmtMoney(lp), promo: true };
+  },
+  pool() { return Catalog.sorted().filter(p => p.active !== false && (!$('#menuOnlyPromo').checked || MenuGen.price(p).promo)); },
+  open() {
+    if (!guard('edit_catalog')) return;
+    const q = norm($('#productSearch')?.value?.trim() ?? '');
+    const promoOnly = $('#menuPromoOnly').checked;
+    $('#menuOnlyPromo').checked = promoOnly;
+    MenuGen.sel = new Set(Catalog.sorted().filter(p => p.active !== false && (!q || norm(`${p.sku} ${p.name} ${p.category ?? ''}`).includes(q)) && (!promoOnly || MenuGen.price(p).promo)).map(p => p.id));
+    if (!$('#menuFoot').value) $('#menuFoot').value = 'Precios válidos presentando envase vacío · No incluye costo de envío';
+    $('#menuQ').value = '';
+    MenuGen.list();
+    $('#menuModal').showModal();
+    MenuGen.draw();
+  },
+  list() {
+    const q = norm($('#menuQ').value.trim());
+    const pool = MenuGen.pool();
+    $('#menuList').innerHTML = pool.filter(p => !q || norm(`${p.sku} ${p.name}`).includes(q)).map(p => { const pr = MenuGen.price(p); return `<label><input type="checkbox" data-menu="${esc(p.id)}"${MenuGen.sel.has(p.id) ? ' checked' : ''}><span>${esc(p.name)} <small>${esc(p.sku)}</small></span><small>${pr.promo ? `<s>${esc(pr.listLabel)}</s> ` : ''}<b>${esc(pr.label)}</b></small></label>`; }).join('') || '<p class="sync-note">Sin productos con ese filtro.</p>';
+    $('#menuN').textContent = MenuGen.items().length;
+  },
+  items() { const ids = new Set(MenuGen.pool().map(p => p.id)); return Catalog.sorted().filter(p => ids.has(p.id) && MenuGen.sel.has(p.id)); },
+  loadImg(url) {
+    if (!url) return Promise.resolve(null);
+    if (MenuGen.img[url] !== undefined) return Promise.resolve(MenuGen.img[url]);
+    return new Promise(res => {
+      const im = new Image();
+      im.crossOrigin = 'anonymous'; im.referrerPolicy = 'no-referrer';
+      const done = v => { MenuGen.img[url] = v; res(v); };
+      const t = setTimeout(() => done(null), 6000);
+      im.onload = () => { clearTimeout(t); done(im); };
+      im.onerror = () => { clearTimeout(t); done(null); };
+      im.src = url;
+    });
+  },
+  async draw(noImages = false) {
+    const items = MenuGen.items();
+    const T = MenuGen.themes[$('#menuTheme').value] ?? MenuGen.themes.dark;
+    const W = MenuGen.W, cols = items.length > 4 ? 3 : 2, pad = 48, gap = 24;
+    const cw = (W - pad * 2 - gap * (cols - 1)) / cols, ch = Math.round(cw * (cols === 3 ? 1.42 : 1.1));
+    const rows = Math.max(1, Math.ceil(items.length / cols));
+    const top = 330, H = top + rows * (ch + gap) + 150;
+    const k = $('#menuCanvas'); k.width = W; k.height = H;
+    const x = k.getContext('2d');
+    const F = (w, z) => `${w} ${z}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+    const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
+    const fit = (t, w, z, wt) => { let s2 = z; x.font = F(wt, s2); while (x.measureText(t).width > w && s2 > 14) { s2--; x.font = F(wt, s2); } };
+    const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, T.bg1); g.addColorStop(1, T.bg2); x.fillStyle = g; x.fillRect(0, 0, W, H);
+    x.fillStyle = 'rgba(255,255,255,.06)'; for (let i = 0; i < 26; i++) { x.beginPath(); x.arc((i * 197) % W, (i * 89) % 300 + 20, 8 + (i % 5) * 6, 0, Math.PI * 2); x.fill(); }
+    // logo o nombre del negocio
+    let logoOk = false;
+    if (!noImages) { const lu = Logo.dataUrl || Logo.url || (typeof logoSrc === 'function' ? logoSrc() : ''); const li = await MenuGen.loadImg(lu); if (li) { const hh = 190, ww = li.width * hh / li.height; x.drawImage(li, (W - ww) / 2, 30, ww, hh); logoOk = true; } }
+    if (!logoOk) { x.fillStyle = T.head; fit(DB.config.businessName || 'Cervecheros', W - 200, 84, 900); const t2 = DB.config.businessName || 'Cervecheros'; x.fillText(t2, (W - x.measureText(t2).width) / 2, 150); }
+    const season = $('#menuSeason').value.trim();
+    if (season) { x.font = F(900, 30); const sw = x.measureText(season.toUpperCase()).width + 60; rr((W - sw) / 2, 238, sw, 56, 28); x.fillStyle = T.accent; x.fill(); x.fillStyle = '#fff'; x.fillText(season.toUpperCase(), (W - sw) / 2 + 30, 277); }
+    for (let i = 0; i < items.length; i++) {
+      const p = items[i], pr = MenuGen.price(p);
+      const cx = pad + (i % cols) * (cw + gap), cy = top + Math.floor(i / cols) * (ch + gap);
+      x.save(); x.shadowColor = 'rgba(0,0,0,.25)'; x.shadowBlur = 18; x.shadowOffsetY = 6; rr(cx, cy, cw, ch, 26); x.fillStyle = T.card; x.fill(); x.restore();
+      const ih = ch * 0.56;
+      const im = noImages ? null : await MenuGen.loadImg(normalizeDriveImageUrl(p.photoUrl || p.imageRef || ''));
+      if (im) { const sc = Math.min((cw - 40) / im.width, (ih - 30) / im.height); const iw = im.width * sc, ih2 = im.height * sc; x.drawImage(im, cx + (cw - iw) / 2, cy + 20 + (ih - 30 - ih2) / 2, iw, ih2); }
+      else { x.fillStyle = 'rgba(0,0,0,.06)'; rr(cx + cw / 2 - 60, cy + ih / 2 - 60, 120, 120, 60); x.fill(); x.fillStyle = T.sub; x.font = F(900, 64); const c0 = (p.name || '?')[0].toUpperCase(); x.fillText(c0, cx + cw / 2 - x.measureText(c0).width / 2, cy + ih / 2 + 22); }
+      if (pr.promo) { x.font = F(900, 22); const bw = x.measureText('PROMO').width + 28; rr(cx + 14, cy + 14, bw, 40, 12); x.fillStyle = '#d62828'; x.fill(); x.fillStyle = '#fff'; x.fillText('PROMO', cx + 28, cy + 42); }
+      x.fillStyle = T.ink; fit(p.name, cw - 32, 30, 800); x.fillText(p.name, cx + 16, cy + ih + 30);
+      let py = cy + ch - 28;
+      if (pr.promo) { x.fillStyle = T.sub; x.font = F(600, 24); const tl = pr.listLabel; x.fillText(tl, cx + 16, py - 56); const tw = x.measureText(tl).width; x.strokeStyle = '#d62828'; x.lineWidth = 3; x.beginPath(); x.moveTo(cx + 14, py - 64); x.lineTo(cx + 18 + tw, py - 64); x.stroke(); }
+      x.fillStyle = pr.promo ? '#d62828' : T.accent === '#f2a93b' ? '#9a5b00' : T.accent; fit(pr.label, cw - 32, 54, 900); x.fillText(pr.label, cx + 16, py);
+    }
+    const foot = $('#menuFoot').value.trim();
+    rr(pad, H - 120, W - pad * 2, 80, 22); x.fillStyle = 'rgba(0,0,0,.35)'; x.fill();
+    x.fillStyle = '#fff'; fit(foot, W - pad * 2 - 40, 26, 700); x.fillText(foot, (W - x.measureText(foot).width) / 2, H - 70);
+    $('#menuNote').textContent = items.length ? `${fmtNum(items.length)} producto(s) · ${fmtNum(items.filter(p => MenuGen.price(p).promo).length)} con promo vigente` : 'Marca al menos un producto.';
+    return k;
+  },
+  async blob() {
+    let k = await MenuGen.draw();
+    try { return await new Promise((res, rej) => { try { k.toBlob(b => (b ? res(b) : rej(new Error('blob'))), 'image/png'); } catch (e) { rej(e); } }); }
+    catch { toast('Algunas fotos no permiten exportarse: se usa la inicial del producto', 'error'); k = await MenuGen.draw(true); return new Promise(res => k.toBlob(res, 'image/png')); }
+  },
+  name: ext => `${fileSlug(DB.config.businessName || 'menu')}-menu-${today()}.${ext}`,
+  async png() {
+    if (!MenuGen.items().length) return toast('Marca al menos un producto', 'error');
+    const b = await MenuGen.blob();
+    const file = new File([b], MenuGen.name('png'), { type: 'image/png' });
+    try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Menú' }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+    download(b, MenuGen.name('png'));
+    toast('Menú descargado: compártelo por WhatsApp');
+  },
+  async pdf() {
+    if (!MenuGen.items().length) return toast('Marca al menos un producto', 'error');
+    const b = await MenuGen.blob();
+    const url = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+    const k = $('#menuCanvas');
+    printDoc(`<style>@page{size:${k.width}px ${k.height}px;margin:0}html,body{margin:0}.menu-print{display:block;width:100%;height:auto;page-break-inside:avoid}</style><img class="menu-print" src="${url}" alt="Menú">`, false, { title: 'Menú' });
+  }
+};
 const needsReorder = p => p.active && p.stockUnits <= (p.reorderPoint || 0);
 const categoryOf = id => DB.products.find(p => p.id === id)?.category || 'General';
 // Valores únicos sin importar mayúsculas, tildes ni espacios; gana la forma más usada
@@ -7870,6 +8020,15 @@ $('#pmNew').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preven
 $('#pmList').addEventListener('change', e => { const i = e.target.dataset.pmOn; if (i !== undefined) PayM.toggle(Number(i), e.target.checked); });
 $('#pmList').addEventListener('click', e => { const i = e.target.closest('[data-pm-del]')?.dataset.pmDel; if (i !== undefined) PayM.del(Number(i)); });
 $('#invPdf').addEventListener('click', InvPdf.open);
+$('#menuOpen').addEventListener('click', MenuGen.open);
+['#menuTheme', '#menuOnlyPromo'].forEach(k => $(k).addEventListener('change', () => { MenuGen.list(); MenuGen.draw(); }));
+['#menuSeason', '#menuFoot'].forEach(k => $(k).addEventListener('input', () => MenuGen.draw()));
+$('#menuQ').addEventListener('input', MenuGen.list);
+$('#menuList').addEventListener('change', e => { const id = e.target.dataset.menu; if (!id) return; e.target.checked ? MenuGen.sel.add(id) : MenuGen.sel.delete(id); $('#menuN').textContent = MenuGen.items().length; MenuGen.draw(); });
+$('#menuAll').addEventListener('click', () => { const q = norm($('#menuQ').value.trim()); MenuGen.pool().filter(p => !q || norm(`${p.sku} ${p.name}`).includes(q)).forEach(p => MenuGen.sel.add(p.id)); MenuGen.list(); MenuGen.draw(); });
+$('#menuNone').addEventListener('click', () => { MenuGen.sel.clear(); MenuGen.list(); MenuGen.draw(); });
+$('#menuPng').addEventListener('click', MenuGen.png);
+$('#menuPdf').addEventListener('click', MenuGen.pdf);
 $('#invCount').addEventListener('click', CountSheet.send);
 document.addEventListener('click', e => { const b = e.target.closest('[data-loy-open]'); if (!b) return; e.preventDefault(); e.stopPropagation(); Loyalty.open(b.dataset.loyOpen); }, true);
 $('#invConcile').addEventListener('click', Concile.open);
