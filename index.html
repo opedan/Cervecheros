@@ -318,6 +318,7 @@ dialog.modal#checkoutModal .btn,dialog.modal#resFormModal .btn,dialog.modal#purc
 #posCustomer #custSuggest{position:relative;z-index:6}
 .tcopy{display:grid;gap:8px}
 .tcopy .field{gap:4px}
+.pl-mode{display:flex;gap:4px;margin-left:auto;margin-right:8px}.pl-mode .btn{min-height:34px;padding:4px 10px;font-size:.8rem}
 .menu-body{display:block!important}.menu-body>*+*{margin-top:12px}
 .menu-pick{border:1px solid var(--line);border-radius:12px;padding:0 10px 10px}.menu-pick>summary{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer}
 .menu-list{display:grid;gap:2px;max-height:240px;overflow-y:auto;margin-top:6px}
@@ -1519,6 +1520,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
 <dialog class="modal drawer" id="plModal" aria-labelledby="plTitle">
   <div class="modal-head">
     <h2 id="plTitle">P&amp;L mensual <span class="badge">Solo lectura</span></h2>
+    <div class="pl-mode" role="group" aria-label="Vista de comisiones"><button type="button" class="btn sm primary" data-plmode="accrual" aria-pressed="true">Devengado</button><button type="button" class="btn sm" data-plmode="cash" aria-pressed="false">Solo pagado (caja)</button></div>
     <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="modal-body pl-body">
@@ -3661,8 +3663,13 @@ const PL = {
     PL.render();
     $('#plModal').showModal();
   },
+  mode: 'accrual',
   render() {
-    const p = PL.calc($('#plMonth').value);
+    const p0 = PL.calc($('#plMonth').value);
+    // Vista caja (solo lectura): comisiones = liquidaciones pagadas; los egresos con «comisión» ya están en OPEX y no se repiten
+    const cash = PL.mode === 'cash', comLine = cash ? round2(p0.comPaidLiq) : p0.commissions, dCom = round2(p0.commissions - comLine);
+    const p = { ...p0, op: round2(p0.op + dCom), netIncome: round2(p0.netIncome + dCom) };
+    $$('[data-plmode]').forEach(b => { const on = b.dataset.plmode === PL.mode; b.classList.toggle('primary', on); b.setAttribute('aria-pressed', on); });
     const row = (label, v, cls = '', note = '') => `<div class="${cls}"><span>${label}${note ? `<small>${note}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${fmtMoney(v)}</b></div>`;
     $('#plWaterfall').innerHTML = `<div class="pl-wf">
       ${row('Venta bruta', p.gross, '', `${fmtNum(p.sales.length)} ventas vigentes (precio de lista)`)}
@@ -3670,7 +3677,7 @@ const PL = {
       ${row('Venta después de trade spend', round2(p.gross - p.tradeSpend), 'sub', `Venta neta cobrada ${fmtMoney(p.net)}`)}
       ${row('(−) COGS (sin bonificaciones ni canjes)', -p.cogs)}
       ${row('Utilidad bruta', round2(p.gross - p.tradeSpend - p.cogs), 'sub', p.net > 0 ? `${((p.gross - p.tradeSpend - p.cogs) / p.net * 100).toFixed(1)}% de venta neta` : '')}
-      ${row('(−) Comisiones devengadas', -p.commissions, '', `Criterio: pedidos del mes ENTREGADOS (fecha de entrega o estado Entregado/Pagado) y sin saldo · ${fmtNum(p.comSales.length)} pedido(s)${p.seller ? ` · vendedor ${esc(Commissions.sellerName(p.comSales[0] ?? { operatorUserId: p.seller.replace(/^name:/, '') }))}` : ' · todos los vendedores'} · Pagado: ${fmtMoney(round2(p.comPaidLiq + p.comPaidExp))}${p.comPaidExp ? ` (liquidaciones ${fmtMoney(p.comPaidLiq)} + egresos ${fmtMoney(p.comPaidExp)})` : ''} · Pendiente (AP): ${fmtMoney(p.comPending)}`)}
+      ${cash ? row('(−) Comisiones pagadas (caja)', -comLine, '', `⚠ Vista caja: excluye AP pendiente ${fmtMoney(p.comPending)} · devengado ${fmtMoney(p.commissions)} · liquidaciones ${fmtMoney(p.comPaidLiq)}${p.comPaidExp ? ` + egresos ${fmtMoney(p.comPaidExp)} (ya en OPEX)` : ''}`) : row('(−) Comisiones devengadas', -p.commissions, '', `Criterio: pedidos del mes ENTREGADOS (fecha de entrega o estado Entregado/Pagado) y sin saldo · ${fmtNum(p.comSales.length)} pedido(s)${p.seller ? ` · vendedor ${esc(Commissions.sellerName(p.comSales[0] ?? { operatorUserId: p.seller.replace(/^name:/, '') }))}` : ' · todos los vendedores'} · Pagado: ${fmtMoney(round2(p.comPaidLiq + p.comPaidExp))}${p.comPaidExp ? ` (liquidaciones ${fmtMoney(p.comPaidLiq)} + egresos ${fmtMoney(p.comPaidExp)})` : ''} · Pendiente (AP): ${fmtMoney(p.comPending)}`)}
       ${row('(+) Ingresos por envío', p.shipIn, '', `${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
       ${p.shipOut ? `${row('(−) Costo de envío', -p.shipOut, '', 'Gastos con «envío» o «repartidor» en la nota')}${row('Envío neto', p.shipNet, 'sub')}` : ''}
       ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))} · sin intereses` : 'Sin gastos registrados')}
@@ -3682,7 +3689,7 @@ const PL = {
     const onlyFuel = p.cats.length === 1 && p.cats[0] === EXP_CATS[0];
     $('#plCoverage').hidden = !(onlyFuel || !p.exps.length || p.cats.length < 2);
     $('#plCoverage').textContent = !p.exps.length ? 'Cobertura de gastos: no hay OPEX registrado este mes; la utilidad operativa puede estar sobreestimada.' : onlyFuel ? 'Cobertura de gastos parcial: solo hay Combustible / Gasolina registrado este mes.' : `Cobertura de gastos parcial: solo ${p.cats.length} categoría registrada este mes.`;
-    const months = monthsBack(6, $('#plMonth').value).map(PL.calc);
+    const months = monthsBack(6, $('#plMonth').value).map(PL.calc); // comparativo siempre devengado
     $('#plCompare').innerHTML = `<thead><tr><th>Mes</th><th class="num">Venta neta</th><th class="num">TS %</th><th class="num">OPEX</th><th class="num">Util. operativa</th><th class="num">Intereses</th><th class="num">Util. neta</th></tr></thead><tbody>${months.map(m => `<tr><td>${esc(monthLabel(m.k))}</td><td class="num">${fmtMoney(m.net)}</td><td class="num">${(m.tsPct * 100).toFixed(1)}%</td><td class="num">${fmtMoney(m.opex)}</td><td class="num${m.op < 0 ? ' neg' : ''}">${fmtMoney(m.op)}</td><td class="num">${fmtMoney(m.interest)}</td><td class="num${m.netIncome < 0 ? ' neg' : ''}">${fmtMoney(m.netIncome)}</td></tr>`).join('')}</tbody>`;
     const act = DB.loans.filter(l => l.status === 'active');
     const lr = round2(act.filter(l => l.direction === 'receivable').reduce((t, l) => t + (Number(l.balance) || 0), 0));
@@ -7184,6 +7191,16 @@ const Commissions = {
     if (c.note) { x.fillStyle = '#6b6b66'; fit(`Nota: ${c.note}`, W - 144, 20, 500); x.fillText(`Nota: ${c.note}`, 72, y + 10); }
     return k;
   },
+  // PDF con el mismo helper que facturas/reportes (printDoc): imprimir → Guardar como PDF; sin impresión (móvil/WebView) cae a la vista previa con PNG y WhatsApp
+  pdf() {
+    const c = DB.commission_settlements.find(x => x.id === Commissions.voucherId);
+    const box = document.createElement('div'); box.innerHTML = $('#voucherBody').innerHTML;
+    box.querySelectorAll('.no-print').forEach(n => n.remove());
+    const ctx = { title: `Liquidación ${Commissions.folio(c)}`, share: () => Commissions.png(), wa: () => openWa(Commissions.whatsapp(c)) };
+    $('#voucherModal').close();
+    printDoc(box.innerHTML, false, ctx);
+    if ($('#docPreview').open) { $('#docPreviewShare').textContent = 'Compartir imagen (PNG)'; $('#docPreviewPrint').textContent = 'PDF'; }
+  },
   async png() {
     const c = DB.commission_settlements.find(x => x.id === Commissions.voucherId);
     const b = await new Promise(res => Commissions.vCanvas(c).toBlob(res, 'image/png'));
@@ -7242,10 +7259,7 @@ $('#voucherBody').addEventListener('click', e => {
   if (e.target.id === 'voucherVoid') Commissions.voidSettlement();
   if (e.target.id === 'voucherPng') Commissions.png();
   if (e.target.id === 'voucherCopy') Commissions.copyText();
-  if (e.target.id === 'voucherPrint') {
-    document.body.classList.add('print-settle');
-    print();
-  }
+  if (e.target.id === 'voucherPrint') Commissions.pdf();
 });
 $('#settleForm').addEventListener('submit', Commissions.settle);
 
@@ -8132,6 +8146,7 @@ $('#expMonth').addEventListener('change', Expenses.render);
 $('#expList').addEventListener('click', e => { const id = e.target.closest('[data-exp-void]')?.dataset.expVoid; if (id) Expenses.void(id); });
 $('#plMonth').addEventListener('change', PL.render);
 $('#plSeller').addEventListener('change', PL.render);
+$('#plModal').addEventListener('click', e => { const b = e.target.closest('[data-plmode]'); if (!b) return; PL.mode = b.dataset.plmode; PL.render(); });
 $('#shipSave').addEventListener('change', e => Pos.saveShip(e.target.checked));
 $('#pmAdd').addEventListener('click', PayM.add);
 $('#tierCopySave').addEventListener('click', () => TierCopy.save(Object.fromEntries($$('#tierCopyFields [data-tcopy]').map(i => [i.dataset.tcopy, i.value]))));
