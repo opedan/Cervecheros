@@ -1525,6 +1525,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <div class="pair"><label class="field">Mes<select id="plMonth"></select></label><label class="field">Vendedor (comisiones)<select id="plSeller"><option value="">Todos</option></select></label></div>
     <div id="plWaterfall"></div>
     <p class="sync-note" id="plCoverage" hidden></p>
+    <details class="menu-pick" id="plComDbg"><summary>Debug comisiones</summary><div id="plComDbgBody"></div></details>
     <h3 class="pl-h">Comparativa últimos 6 meses</h3>
     <div class="table-wrap"><table class="table compact dash-tbl" id="plCompare"></table></div>
     <h3 class="pl-h">Fuera del P&amp;L</h3>
@@ -3592,6 +3593,13 @@ const PL = {
     const comSales = closed.filter(x => !seller || Commissions.sellerKey(x) === seller);
     const commissions = sum(comSales, PL.com);
     const comSettled = sum(comSales.filter(x => x.commissionSettled === true), PL.com);
+    // Pagado según liquidaciones (prorrateo paidAmount/totalCommission por pedido) + egresos con «comisión» (no bancaria) del mes
+    const liq = new Map();
+    DB.commission_settlements.filter(c => c.status !== 'voided' && !c.voidedAt).forEach(c => { let ids = []; try { ids = JSON.parse(c.saleIdsJson || '[]'); } catch {} const tot = Number(c.totalCommission) || 0, ratio = tot > 0 ? Math.min(1, (Number(c.paidAmount) || 0) / tot) : 0; ids.forEach(id => liq.set(id, { folio: c.folio || '', ratio })); });
+    const comPaidLiq = sum(comSales, x => liq.has(x.id) ? PL.com(x) * liq.get(x.id).ratio : 0);
+    const comExps = DB.expenses.filter(x => !x.voided && ym(x.date) === k).filter(x => /comisi[oó]n/i.test(`${x.category} ${x.note}`) && !/banc|tarjeta|pos\b/i.test(`${x.category} ${x.note}`));
+    const comPaidExp = sum(comExps, x => x.amount);
+    const comPending = round2(Math.max(0, commissions - comPaidLiq - comPaidExp));
     // Envío cobrado en pedidos entregados y cerrados = ingreso; el costo de envío solo si se registró como gasto de envío
     const shipIn = sum(closed, x => x.deliveryFeeAtSale ?? x.deliveryFee);
     const shipOut = sum(DB.expenses.filter(x => !x.voided && ym(x.date) === k && /env[ií]o|repart/i.test(`${x.category} ${x.note}`)), x => x.amount);
@@ -3608,7 +3616,7 @@ const PL = {
     const opex = round2(sum(exps.filter(x => !isFin(x)), x => x.amount) - shipOut);
     const op = round2(grossProfit - bonis - loyalty + ptsDisc - commissions + shipNet - opex);
     const netIncome = round2(op - interest);
-    return { interest, finExp, loanInt, netIncome, k, sales, closed, comSales, comSettled, seller, discTS, loyalty, ptsDisc, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
+    return { interest, finExp, loanInt, netIncome, k, sales, closed, comSales, comSettled, seller, liq, comPaidLiq, comExps, comPaidExp, comPending, discTS, loyalty, ptsDisc, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
   },
   // Entregada = deliveredAt o estado entregado/pagado (ventas sincronizadas sin fecha de entrega); cerrada = sin saldo
   closedSale: x => live(x) && (!!x.deliveredAt || ['delivered', 'paid'].includes(x.status)) && (Number(x.balanceDue ?? round2((Number(x.total) || 0) - (Number(x.paidTotal) || 0))) || 0) <= 0.005,
@@ -3632,6 +3640,17 @@ const PL = {
     });
     return round2(total);
   },
+  // Desglose por pedido: de dónde sale el total de comisiones devengadas y qué se ha pagado (solo lectura + consola)
+  comDebug(p) {
+    const rule = commissionRule(DB.config);
+    const rows = p.comSales.map(x => { const st = Number(x.commissionAmount) || 0, c = PL.com(x), q = p.liq.get(x.id); return { pedido: Sales.number(x), fecha: ymd(x.date), vendedor: Commissions.sellerName(x), estado: x.status, entrega: ymd(x.deliveredAt) || '(por estado)', base: round2(Number.isFinite(Number(x.netBase)) ? Number(x.netBase) : calcCommission(x, ruleSource(x, DB.config)).netBase), guardada: st, usada: c, origen: st > 0 || x.commissionSettled === true ? 'guardada en venta' : 'recalculada', liquidacion: q ? `${q.folio} (${Math.round(q.ratio * 100)}%)` : '—' }; });
+    const out = p.sales.filter(x => !p.comSales.includes(x) && (!p.seller || Commissions.sellerKey(x) === p.seller)).map(x => `${esc(Sales.number(x))}: ${!(x.deliveredAt || ['delivered', 'paid'].includes(x.status)) ? 'sin entregar' : `saldo ${fmtMoney(x.balanceDue)}`}`);
+    console.table(rows); console.log('[P&L comisiones]', { mes: p.k, total: p.commissions, pagadoLiq: p.comPaidLiq, pagadoEgresos: p.comPaidExp, pendiente: p.comPending, regla: rule, egresos: p.comExps });
+    $('#plComDbgBody').innerHTML = `<p class="sync-note">Regla vigente: ${esc(ruleLabel(rule))} · Total ${fmtMoney(p.commissions)} = suma de ${fmtNum(rows.length)} pedido(s) entregados y cerrados del mes (comisión por pedido sobre base neta, no por ítem).</p>
+      <div class="table-wrap"><table class="table compact"><thead><tr><th>Pedido</th><th>Fecha</th><th>Vendedor</th><th>Entrega</th><th class="num">Base</th><th class="num">Comisión</th><th>Origen</th><th>Liquidación</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.pedido)}</td><td>${esc(fmtDate(r.fecha))}</td><td>${esc(r.vendedor)}</td><td>${esc(r.entrega)}</td><td class="num">${fmtMoney(r.base)}</td><td class="num">${fmtMoney(r.usada)}</td><td>${esc(r.origen)}</td><td>${esc(r.liquidacion)}</td></tr>`).join('') || '<tr><td colspan="8">Sin pedidos</td></tr>'}</tbody></table></div>
+      <p class="sync-note"><b>Pagos de comisión:</b> liquidaciones ${fmtMoney(p.comPaidLiq)}${p.comExps.length ? ` · egresos con «comisión» ${fmtMoney(p.comPaidExp)}: ${p.comExps.map(x => `${esc(fmtDate(x.date))} ${fmtMoney(x.amount)} ${esc(x.category)}${x.note ? ` (${esc(x.note)})` : ''}`).join('; ')} — se descuentan del pendiente, pero también están dentro de OPEX (doble conteo en utilidad: regístralos como liquidación en Comisiones)` : ' · sin egresos con «comisión» este mes'} · Pendiente (AP) ${fmtMoney(p.comPending)}</p>
+      ${out.length ? `<p class="sync-note"><b>Fuera del total:</b> ${out.join(' · ')}</p>` : ''}`;
+  },
   open() {
     if (!guard('view_costs')) return;
     const opts = monthsBack(12);
@@ -3651,7 +3670,7 @@ const PL = {
       ${row('Venta después de trade spend', round2(p.gross - p.tradeSpend), 'sub', `Venta neta cobrada ${fmtMoney(p.net)}`)}
       ${row('(−) COGS (sin bonificaciones ni canjes)', -p.cogs)}
       ${row('Utilidad bruta', round2(p.gross - p.tradeSpend - p.cogs), 'sub', p.net > 0 ? `${((p.gross - p.tradeSpend - p.cogs) / p.net * 100).toFixed(1)}% de venta neta` : '')}
-      ${row('(−) Comisiones devengadas', -p.commissions, '', `Criterio: pedidos del mes ENTREGADOS (fecha de entrega o estado Entregado/Pagado) y sin saldo · ${fmtNum(p.comSales.length)} pedido(s)${p.seller ? ` · vendedor ${esc(Commissions.sellerName(p.comSales[0] ?? { operatorUserId: p.seller.replace(/^name:/, '') }))}` : ' · todos los vendedores'} · liquidada ${fmtMoney(p.comSettled)} + pendiente ${fmtMoney(round2(p.commissions - p.comSettled))} · sin precuentas, reservas ni anuladas`)}
+      ${row('(−) Comisiones devengadas', -p.commissions, '', `Criterio: pedidos del mes ENTREGADOS (fecha de entrega o estado Entregado/Pagado) y sin saldo · ${fmtNum(p.comSales.length)} pedido(s)${p.seller ? ` · vendedor ${esc(Commissions.sellerName(p.comSales[0] ?? { operatorUserId: p.seller.replace(/^name:/, '') }))}` : ' · todos los vendedores'} · Pagado: ${fmtMoney(round2(p.comPaidLiq + p.comPaidExp))}${p.comPaidExp ? ` (liquidaciones ${fmtMoney(p.comPaidLiq)} + egresos ${fmtMoney(p.comPaidExp)})` : ''} · Pendiente (AP): ${fmtMoney(p.comPending)}`)}
       ${row('(+) Ingresos por envío', p.shipIn, '', `${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
       ${p.shipOut ? `${row('(−) Costo de envío', -p.shipOut, '', 'Gastos con «envío» o «repartidor» en la nota')}${row('Envío neto', p.shipNet, 'sub')}` : ''}
       ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))} · sin intereses` : 'Sin gastos registrados')}
@@ -3659,6 +3678,7 @@ const PL = {
       ${row('(−) Intereses / Gasto financiero', -p.interest, '', `Préstamos: interés de abonos pagados en el mes ${fmtMoney(p.loanInt)} (sin capital ni cuotas pendientes) + otros gastos financieros ${fmtMoney(p.finExp)}`)}
       ${row('Utilidad neta', p.netIncome, 'tot', p.net > 0 ? `${(p.netIncome / p.net * 100).toFixed(1)}% de venta neta · después del costo de fondeo` : 'después del costo de fondeo')}
     </div>`;
+    PL.comDebug(p);
     const onlyFuel = p.cats.length === 1 && p.cats[0] === EXP_CATS[0];
     $('#plCoverage').hidden = !(onlyFuel || !p.exps.length || p.cats.length < 2);
     $('#plCoverage').textContent = !p.exps.length ? 'Cobertura de gastos: no hay OPEX registrado este mes; la utilidad operativa puede estar sobreestimada.' : onlyFuel ? 'Cobertura de gastos parcial: solo hay Combustible / Gasolina registrado este mes.' : `Cobertura de gastos parcial: solo ${p.cats.length} categoría registrada este mes.`;
@@ -6978,16 +6998,17 @@ const Commissions = {
     $('#settleTable').innerHTML = !list.length
       ? emptyState('Sin liquidaciones', 'Cada liquidación registrada aparecerá aquí.')
       : `<table class="table">
-          <thead><tr><th>Folio</th><th>Fecha</th><th>Periodo</th><th class="num">Ventas</th><th class="num">Comisión</th><th class="num">Pagado</th><th class="num">Saldo</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Folio</th><th>Fecha</th><th>Liquidado a</th><th>Periodo</th><th class="num">Ventas</th><th class="num">Comisión</th><th class="num">Pagado</th><th class="num">Saldo</th><th>Estado</th><th></th></tr></thead>
           <tbody>${list.map(c => `<tr class="${c.status === 'voided' ? 'void' : ''}">
             <td><span class="badge sku">${Commissions.folio(c)}</span></td>
             <td class="date"><strong>${fmtDate(c.settledAt.slice(0, 10))}</strong></td>
+            <td data-label="Liquidado a">${esc(Commissions.vData(c).sellers)}</td>
             <td class="date">${fmtDate(c.periodStart)} – ${fmtDate(c.periodEnd)}</td>
             <td class="num" data-label="Ventas">${fmtNum(c.salesCount)}</td>
             <td class="num" data-label="Comisión">${fmtMoney(c.totalCommission)}</td>
             <td class="num" data-label="Pagado">${fmtMoney(c.paidAmount)}</td>
             <td class="num ${c.balanceCommission > 0 && c.status !== 'voided' ? 'neg' : ''}" data-label="Saldo">${fmtMoney(c.balanceCommission)}</td>
-            <td>${c.status === 'voided' ? '<span class="badge bad">Anulada</span>' : c.balanceCommission > 0 ? '<span class="badge warn">Parcial</span>' : '<span class="badge ok">Pagada</span>'}</td>
+            <td>${c.status === 'voided' ? '<span class="badge bad">Anulada</span>' : c.balanceCommission > 0 ? '<span class="badge warn">Liquidada parcial</span>' : '<span class="badge ok">Liquidada</span>'}</td>
             <td class="wide"><div class="actions"><button type="button" class="btn sm" data-voucher="${esc(c.id)}">Comprobante</button></div></td>
           </tr>`).join('')}</tbody>
         </table>`;
@@ -7008,6 +7029,7 @@ const Commissions = {
       return toast('Agrega una nota que explique el pago parcial', 'error');
     }
     const dates = sales.map(s => s.date).sort();
+    const folio = nextFolio('L', DB.commission_settlements, 'folio', 4);
     const settlement = {
       id: uid(),
       folio, devicePrefix: Device.prefix,
@@ -7027,7 +7049,6 @@ const Commissions = {
       syncStatus: 'pending_sync',
       ...actor()
     };
-    const folio = nextFolio('L', DB.commission_settlements, 'folio', 4);
     const updated = sales.map(s => ({ ...s, commissionSettled: true }));
     const log = audit('commission_settlements', settlement.id, 'create', `${folio} · ${sales.length} ventas · comisión ${fmtMoney(total)} · pagado ${fmtMoney(paid)} (${settlement.method})${settlement.balanceCommission > 0 ? ` · saldo ${fmtMoney(settlement.balanceCommission)}` : ''}`);
     Commissions.selected.clear();
@@ -7052,54 +7073,124 @@ const Commissions = {
     Commissions.renderVoucher();
     if (!$('#voucherModal').open) $('#voucherModal').showModal();
   },
+  // Datos del comprobante: vendedor(es) liquidado(s) derivados de las facturas; estado LIQUIDADA / LIQUIDADA_PARCIAL según saldo
+  vData(c) {
+    let ids = []; try { ids = JSON.parse(c.saleIdsJson || '[]'); } catch {}
+    const sales = ids.map(id => DB.sales.find(s => s.id === id)).filter(Boolean);
+    const rows = sales.map(s => { const rule = commissionRule(ruleSource(s, DB.config)); const base = Number.isFinite(Number(s.netBase)) ? round2(Number(s.netBase)) : saleNet(s); return { s, folio: Sales.number(s), date: s.date, cust: s.customerName || '—', base, pct: rule.type === 'pct' ? `${rule.value}%` : `${fmtMoney(rule.value)} fijo`, com: round2(Number(s.commissionAmount) || 0) }; });
+    const sellers = [...new Set(sales.map(Commissions.sellerName))].join(', ') || c.operatorName || '—';
+    const at = new Date(c.settledAt);
+    const loc = Number.isNaN(at.getTime()) ? String(c.settledAt).slice(0, 10) : `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    const when = `${fmtDate(loc)} ${Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString('es-SV', { hour: '2-digit', minute: '2-digit' })}`.trim();
+    const state = c.status === 'voided' ? 'ANULADA' : Number(c.balanceCommission) > 0 ? 'LIQUIDADA_PARCIAL' : 'LIQUIDADA';
+    return { c, sales, rows, sellers, when, state, biz: DB.config.businessName || 'Cervecheros', folio: Commissions.folio(c) };
+  },
   renderVoucher() {
     const c = DB.commission_settlements.find(x => x.id === Commissions.voucherId);
-    const ids = JSON.parse(c.saleIdsJson);
-    const sales = ids.map(id => DB.sales.find(s => s.id === id)).filter(Boolean);
-    const voided = c.status === 'voided';
-    $('#voucherTitle').textContent = `Comprobante ${Commissions.folio(c)}`;
+    const d = Commissions.vData(c), voided = c.status === 'voided';
+    $('#voucherTitle').textContent = `Comprobante ${d.folio}`;
     $('#voucherBody').innerHTML = `<div class="voucher">
-      <div class="print-head"><div><h1>${esc(DB.config.businessName)}</h1><small>Comprobante de liquidación de comisiones</small></div>${logoImg()}</div>
+      <div class="print-head"><div><h1>${esc(d.biz)}</h1><small>Comprobante de liquidación de comisiones</small></div>${logoImg()}</div>
       ${voided ? `<span class="stamp">ANULADA</span><p class="alert">Anulada el ${fmtDate(c.voidedAt.slice(0, 10))}: ${esc(c.voidReason)}. Sus ventas volvieron a pendientes.</p>` : ''}
       <dl class="meta">
-        <div><dt>Folio</dt><dd>${Commissions.folio(c)}</dd></div>
-        <div><dt>Fecha</dt><dd>${fmtDate(c.settledAt.slice(0, 10))}</dd></div>
-        <div><dt>Periodo</dt><dd>${fmtDate(c.periodStart)} – ${fmtDate(c.periodEnd)}</dd></div>
+        <div><dt>Folio</dt><dd>${esc(d.folio)}</dd></div>
+        <div><dt>Fecha / hora</dt><dd>${esc(d.when)}</dd></div>
+        <div><dt>Liquidado a</dt><dd>${esc(d.sellers)}</dd></div>
         <div><dt>Método</dt><dd>${esc(c.method)}</dd></div>
+        <div><dt>Periodo</dt><dd>${fmtDate(c.periodStart)} – ${fmtDate(c.periodEnd)}</dd></div>
+        <div><dt>Estado</dt><dd><span class="badge ${d.state === 'LIQUIDADA' ? 'ok' : d.state === 'ANULADA' ? 'bad' : 'warn'}">${d.state.replace('_', ' ')}</span></dd></div>
       </dl>
       <div class="table-wrap"><table class="table compact">
-        <thead><tr><th>Factura</th><th>Fecha</th><th>Cliente</th><th class="num">Base neta</th><th class="num">Comisión</th></tr></thead>
-        <tbody>${sales.map(s => `<tr><td>${Sales.number(s)}</td><td class="date">${fmtDate(s.date)}</td><td>${esc(s.customerName)}</td><td class="num">${fmtMoney(saleNet(s))}</td><td class="num">${fmtMoney(s.commissionAmount)}</td></tr>`).join('')}</tbody>
+        <thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th class="num">Base neta</th><th class="num">%</th><th class="num">Comisión</th></tr></thead>
+        <tbody>${d.rows.map(r => `<tr><td>${esc(r.folio)}</td><td class="date">${fmtDate(r.date)}</td><td>${esc(r.cust)}</td><td class="num">${fmtMoney(r.base)}</td><td class="num">${esc(r.pct)}</td><td class="num">${fmtMoney(r.com)}</td></tr>`).join('')}</tbody>
       </table></div>
       <dl class="summary">
-        <div><dt>Ventas</dt><dd>${fmtNum(c.salesCount)}</dd></div>
+        <div><dt>Facturas</dt><dd>${fmtNum(c.salesCount)}</dd></div>
         <div><dt>Base neta total</dt><dd>${fmtMoney(c.netBaseTotal)}</dd></div>
-        <div><dt>Comisión total</dt><dd>${fmtMoney(c.totalCommission)}</dd></div>
-        <div class="grand"><dt>Pagado</dt><dd>${fmtMoney(c.paidAmount)}</dd></div>
-        <div><dt>Saldo de comisión</dt><dd class="${c.balanceCommission > 0 ? 'neg' : ''}">${fmtMoney(c.balanceCommission)}</dd></div>
+        <div><dt>Comisión liquidada</dt><dd>${fmtMoney(c.totalCommission)}</dd></div>
+        <div class="grand"><dt>Monto pagado</dt><dd>${fmtMoney(c.paidAmount)}</dd></div>
+        <div><dt>Saldo pendiente</dt><dd class="${c.balanceCommission > 0 ? 'neg' : ''}">${fmtMoney(c.balanceCommission)}</dd></div>
       </dl>
       ${c.note ? `<p><strong>Nota:</strong> ${esc(c.note)}</p>` : ''}
-      <div class="print-only"><div class="signs"><span>Entregó (${esc(DB.config.businessName)})</span><span>Recibió (repartidor)</span></div></div>
-      <div class="btn-row no-print">
-        <button type="button" class="btn" id="voucherPrint">Imprimir / PDF</button>
-        <a class="btn" href="${esc(Commissions.whatsapp(c, sales))}" target="_blank" rel="noopener">Enviar resumen por WhatsApp</a>
+      <div class="print-only"><div class="signs"><span>Entregó (${esc(d.biz)})</span><span>Recibió (${esc(d.sellers)})</span></div></div>
+      <div class="btn-row no-print voucher-actions">
+        <button type="button" class="btn primary" id="voucherPng">Exportar PNG</button>
+        <button type="button" class="btn" id="voucherPrint">Exportar PDF</button>
+        <button type="button" class="btn" id="voucherCopy">Copiar texto WhatsApp</button>
+        <a class="btn" href="${esc(Commissions.whatsapp(c, d.sales))}" target="_blank" rel="noopener">Abrir WhatsApp</a>
         ${!voided && can('void_settlement') ? '<button type="button" class="btn danger" id="voucherVoid">Anular liquidación</button>' : ''}
       </div>
     </div>`;
   },
-  whatsapp(c, sales) {
-    const text = [
-      `*${DB.config.businessName}* · Liquidación ${Commissions.folio(c)}${c.status === 'voided' ? ' (ANULADA)' : ''}`,
-      `Fecha: ${fmtDate(c.settledAt.slice(0, 10))} · Periodo ${fmtDate(c.periodStart)} – ${fmtDate(c.periodEnd)}`,
+  vText(c) {
+    const d = Commissions.vData(c);
+    return [
+      `*${d.biz}* · Liquidación de comisiones *${d.folio}*${d.state === 'ANULADA' ? ' (ANULADA)' : ''}`,
+      `Fecha: ${d.when}`,
+      `Liquidado a: ${d.sellers}`,
+      `Método: ${c.method} · Estado: ${d.state.replace('_', ' ')}`,
+      `Periodo: ${fmtDate(c.periodStart)} – ${fmtDate(c.periodEnd)}`,
       '',
-      ...sales.map(s => `• ${Sales.number(s)} ${s.customerName}: ${fmtMoney(s.commissionAmount)}`),
+      '*Facturas*',
+      ...d.rows.map(r => `• ${r.folio} · ${fmtDate(r.date)} · ${r.cust} · base ${fmtMoney(r.base)} · ${r.pct} → ${fmtMoney(r.com)}`),
       '',
-      `Comisión: ${fmtMoney(c.totalCommission)}`,
-      `*Pagado: ${fmtMoney(c.paidAmount)}* (${c.method})`,
-      c.balanceCommission > 0 ? `Saldo pendiente: ${fmtMoney(c.balanceCommission)}` : false,
+      `Base neta total: ${fmtMoney(c.netBaseTotal)}`,
+      `Comisión liquidada: ${fmtMoney(c.totalCommission)}`,
+      `*Monto pagado: ${fmtMoney(c.paidAmount)}*`,
+      `Saldo pendiente: ${fmtMoney(c.balanceCommission)}`,
       c.note ? `Nota: ${c.note}` : false
-    ].filter(l => l !== false).join('\n').replace(/\n{3,}/g, '\n\n');
-    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+    ].filter(l => l !== false).join('\n');
+  },
+  whatsapp: (c) => `https://wa.me/?text=${encodeURIComponent(Commissions.vText(c))}`,
+  async copyText() {
+    const t = Commissions.vText(DB.commission_settlements.find(x => x.id === Commissions.voucherId));
+    try { await navigator.clipboard.writeText(t); toast('Texto copiado: pégalo en WhatsApp'); }
+    catch { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); toast('Texto copiado: pégalo en WhatsApp'); }
+  },
+  // Comprobante como imagen (misma estética que la tarjeta de puntos: lienzo claro, tarjeta blanca, encabezado de marca)
+  vCanvas(c) {
+    const d = Commissions.vData(c), brand = DB.config.primaryColor || '#414435', acc = '#d4a84b';
+    const W = 900, rowH = 64, H = 640 + d.rows.length * rowH + (c.note ? 50 : 0);
+    const k = document.createElement('canvas'); k.width = W; k.height = H;
+    const x = k.getContext('2d');
+    const F = (w, z) => `${w} ${z}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+    const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
+    const fit = (t, w, z, wt) => { let q = z; x.font = F(wt, q); while (x.measureText(t).width > w && q > 12) x.font = F(wt, --q); };
+    const R = (t, X, Y) => x.fillText(t, X - x.measureText(t).width, Y);
+    x.fillStyle = '#f4f4f1'; x.fillRect(0, 0, W, H);
+    rr(32, 32, W - 64, H - 64, 30); x.fillStyle = '#fff'; x.fill();
+    x.save(); rr(32, 32, W - 64, 210, 30); x.clip(); const g = x.createLinearGradient(32, 32, W - 32, 242); g.addColorStop(0, brand); g.addColorStop(1, acc); x.fillStyle = g; x.fillRect(32, 32, W - 64, 220); x.restore();
+    x.fillStyle = 'rgba(255,255,255,.9)'; x.font = F(800, 20); x.fillText('LIQUIDACIÓN DE COMISIONES', 72, 90);
+    x.fillStyle = '#fff'; fit(d.biz, W - 300, 40, 900); x.fillText(d.biz, 72, 142);
+    x.font = F(900, 30); R(d.folio, W - 72, 92); x.font = F(600, 20); R(d.when, W - 72, 126);
+    x.font = F(800, 20); const st = d.state.replace('_', ' '), sw = x.measureText(st).width + 32; rr(W - 72 - sw, 150, sw, 38, 19); x.fillStyle = 'rgba(255,255,255,.25)'; x.fill(); x.fillStyle = '#fff'; x.fillText(st, W - 72 - sw + 16, 176);
+    x.font = F(600, 22); x.fillText(`Liquidado a: ${d.sellers}`.slice(0, 60), 72, 200);
+    let y = 290; x.fillStyle = '#6b6b66'; x.font = F(600, 20);
+    x.fillText(`Método: ${c.method}`, 72, y); R(`Periodo: ${fmtDate(c.periodStart)} – ${fmtDate(c.periodEnd)}`, W - 72, y);
+    y += 50; x.fillStyle = '#f4f4f1'; rr(56, y - 34, W - 112, 48, 12); x.fill();
+    const col = [72, 210, 350, 540, 640, W - 72]; x.fillStyle = '#6b6b66'; x.font = F(800, 17);
+    ['FOLIO', 'FECHA', 'CLIENTE'].forEach((t, i) => x.fillText(t, col[i], y)); R('BASE', col[3] + 50, y); R('%', col[4] + 30, y); R('COMISIÓN', col[5], y);
+    y += 22;
+    d.rows.forEach(r => {
+      y += rowH - 22; x.fillStyle = '#1d1d1b'; x.font = F(700, 20); x.fillText(r.folio, col[0], y);
+      x.font = F(500, 19); x.fillText(fmtDate(r.date), col[1], y); fit(r.cust, col[3] - col[2] - 100, 19, 500); x.fillText(r.cust, col[2], y);
+      x.font = F(500, 19); R(fmtMoney(r.base), col[3] + 50, y); R(r.pct, col[4] + 30, y); x.font = F(800, 20); R(fmtMoney(r.com), col[5], y);
+      x.strokeStyle = '#ecece8'; x.lineWidth = 1; x.beginPath(); x.moveTo(56, y + 20); x.lineTo(W - 56, y + 20); x.stroke(); y += 22;
+    });
+    y += 36;
+    [['Base neta total', c.netBaseTotal], ['Comisión liquidada', c.totalCommission], ['Monto pagado', c.paidAmount, true], ['Saldo pendiente', c.balanceCommission]].forEach(([l, v, big]) => {
+      x.fillStyle = big ? '#1d1d1b' : '#6b6b66'; x.font = F(big ? 800 : 600, big ? 26 : 21); x.fillText(l, W / 2, y); x.fillStyle = l === 'Saldo pendiente' && v > 0 ? '#b42318' : '#1d1d1b'; x.font = F(big ? 900 : 700, big ? 30 : 22); R(fmtMoney(v), W - 72, y); y += big ? 50 : 40;
+    });
+    if (c.note) { x.fillStyle = '#6b6b66'; fit(`Nota: ${c.note}`, W - 144, 20, 500); x.fillText(`Nota: ${c.note}`, 72, y + 10); }
+    return k;
+  },
+  async png() {
+    const c = DB.commission_settlements.find(x => x.id === Commissions.voucherId);
+    const b = await new Promise(res => Commissions.vCanvas(c).toBlob(res, 'image/png'));
+    const name = `${fileSlug(DB.config.businessName || 'cervecheros')}-liquidacion-${fileSlug(Commissions.folio(c))}.png`;
+    try { const file = new File([b], name, { type: 'image/png' }); if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `Liquidación ${Commissions.folio(c)}`, text: Commissions.vText(c) }); return; } } catch (err) { if (err?.name === 'AbortError') return; }
+    download(b, name);
+    toast('Comprobante descargado');
   },
   async voidSettlement() {
     if (!guard('void_settlement')) return;
@@ -7149,6 +7240,8 @@ $('#settleForm').elements.paidAmount.addEventListener('input', Commissions.previ
 $('#settleTable').addEventListener('click', e => { if (e.target.dataset.voucher) Commissions.openVoucher(e.target.dataset.voucher); });
 $('#voucherBody').addEventListener('click', e => {
   if (e.target.id === 'voucherVoid') Commissions.voidSettlement();
+  if (e.target.id === 'voucherPng') Commissions.png();
+  if (e.target.id === 'voucherCopy') Commissions.copyText();
   if (e.target.id === 'voucherPrint') {
     document.body.classList.add('print-settle');
     print();
