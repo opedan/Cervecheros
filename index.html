@@ -1522,7 +1522,7 @@ tr.void td:not(:last-child){text-decoration:line-through}
     <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="modal-body pl-body">
-    <label class="field">Mes<select id="plMonth"></select></label>
+    <div class="pair"><label class="field">Mes<select id="plMonth"></select></label><label class="field">Vendedor (comisiones)<select id="plSeller"><option value="">Todos</option></select></label></div>
     <div id="plWaterfall"></div>
     <p class="sync-note" id="plCoverage" hidden></p>
     <h3 class="pl-h">Comparativa últimos 6 meses</h3>
@@ -3579,11 +3579,19 @@ const PL = {
     const net = round2(gross - disc);
     const cogs = sum(items.filter(i => !isBonus(i)), i => (Number(i.qty) || 0) * (Number(i.unitCostAtSale) || 0));
     const grossProfit = round2(net - cogs);
-    const bonis = sum(items, itemTS);
-    const tradeSpend = round2(disc + bonis);
+    // Trade spend = Desc. (sin puntos) + BonisCosto (bonificados) + Loyalty (costo de canjes + descuento por puntos); cada peso entra una sola vez
+    const ptsDisc = sum(items.filter(i => i.manualDiscType === 'points'), i => i.manualDiscAmount);
+    const discTS = round2(Math.max(0, disc - ptsDisc));
+    const bonisCost = i => { const v = Number(i.bonisCosto ?? i.BonisCosto ?? i.bonusCost ?? i.bonis_costo); return v > 0 ? round2(v) : itemTS(i); };
+    const bonis = sum(items.filter(i => isBonus(i) && !isCanje(i)), bonisCost);
+    const loyalty = round2(sum(items.filter(isCanje), bonisCost) + ptsDisc);
+    const tradeSpend = round2(discTS + bonis + loyalty);
     // Comisiones y envío: solo pedidos entregados y cerrados (sin saldo)
-    const closed = sales.filter(x => x.deliveredAt && (Number(x.balanceDue) || 0) <= 0);
-    const commissions = sum(closed, x => x.commissionAmount);
+    const closed = sales.filter(PL.closedSale);
+    const seller = $('#plSeller')?.value || '';
+    const comSales = closed.filter(x => !seller || Commissions.sellerKey(x) === seller);
+    const commissions = sum(comSales, PL.com);
+    const comSettled = sum(comSales.filter(x => x.commissionSettled === true), PL.com);
     // Envío cobrado en pedidos entregados y cerrados = ingreso; el costo de envío solo si se registró como gasto de envío
     const shipIn = sum(closed, x => x.deliveryFeeAtSale ?? x.deliveryFee);
     const shipOut = sum(DB.expenses.filter(x => !x.voided && ym(x.date) === k && /env[ií]o|repart/i.test(`${x.category} ${x.note}`)), x => x.amount);
@@ -3591,16 +3599,22 @@ const PL = {
     const exps = DB.expenses.filter(x => !x.voided && ym(x.date) === k);
     // Intereses / gasto financiero: gastos con esa categoría o nota + porción de interés de abonos a deudas (el capital no entra al P&L)
     const isFin = x => /inter[eé]s|gasto\s*financiero/i.test(`${x.category} ${x.note}`);
-    const finExp = sum(exps.filter(isFin), x => x.amount);
-    // Solo interés pagado y registrado como gasto (evita doble conteo con préstamos); capital fuera del P&L
-    const loanInt = 0;
-    const interest = round2(finExp);
+    // Gastos financieros manuales; los que citan un préstamo (código P0001 o «préstamo») ya vienen del módulo Préstamos
+    const isLoanExp = x => /pr[eé]stamo|\bP\d{3,}\b/i.test(`${x.category} ${x.note}`);
+    const finExp = sum(exps.filter(x => isFin(x) && !isLoanExp(x)), x => x.amount);
+    // Interés efectivamente pagado en el mes desde Préstamos (solo componente interés de abonos; sin capital ni cuotas pendientes)
+    const loanInt = PL.loanInterest(k);
+    const interest = round2(loanInt + finExp);
     const opex = round2(sum(exps.filter(x => !isFin(x)), x => x.amount) - shipOut);
-    const op = round2(grossProfit - bonis - commissions + shipNet - opex);
+    const op = round2(grossProfit - bonis - loyalty + ptsDisc - commissions + shipNet - opex);
     const netIncome = round2(op - interest);
-    return { interest, finExp, loanInt, netIncome, k, sales, closed, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
+    return { interest, finExp, loanInt, netIncome, k, sales, closed, comSales, comSettled, seller, discTS, loyalty, ptsDisc, shipOut, gross, disc, net, cogs, grossProfit, bonis, tradeSpend, tsPct: gross > 0 ? tradeSpend / gross : 0, commissions, shipIn, shipNet, opex, exps, op, cats: [...new Set(exps.map(x => x.category))] };
   },
-  // Interés pagado en el mes por préstamos que debemos (payable): cada abono cubre cuotas en orden y se prorratea interés/capital
+  // Entregada = deliveredAt o estado entregado/pagado (ventas sincronizadas sin fecha de entrega); cerrada = sin saldo
+  closedSale: x => live(x) && (!!x.deliveredAt || ['delivered', 'paid'].includes(x.status)) && (Number(x.balanceDue ?? round2((Number(x.total) || 0) - (Number(x.paidTotal) || 0))) || 0) <= 0.005,
+  // Comisión guardada; si falta o es 0 en pedidos no liquidados, se recalcula con la regla de la venta
+  com: x => Number(x.commissionAmount) > 0 || x.commissionSettled === true ? Number(x.commissionAmount) || 0 : calcCommission(x, ruleSource(x, DB.config)).commissionAmount,
+  // Interés pagado en el mes por préstamos que debemos (payable): campo explícito del abono si existe; si no, cada abono cubre cuotas en orden y se prorratea interés/capital
   loanInterest(k) {
     let total = 0;
     DB.loans.filter(l => l.direction === 'payable' && l.status !== 'voided').forEach(l => {
@@ -3608,7 +3622,9 @@ const PL = {
       const split = loanSplit(l);
       const cuotas = Array.from({ length: Number(l.installments) || 0 }, (_, i) => { const amount = i === l.installments - 1 ? Number(l.cuotaFinal) || 0 : Number(l.cuotaBase) || 0; return { amount, interest: Math.min(amount, split[i] ?? 0), left: amount }; });
       loanPays(l.id).forEach(p => {
+        const ex = [p.interestPaid, p.interest, p.interes].find(v => v !== undefined && v !== '' && Number.isFinite(Number(v)));
         let amt = money(p.amount), int = 0;
+        if (ex !== undefined) { for (const c of cuotas) { if (amt <= 0) break; const cov = Math.min(c.left, amt); c.left = money(c.left - cov); amt = money(amt - cov); } if (ym(p.paidAt) === k) total += Number(ex); return; }
         for (const c of cuotas) { if (amt <= 0) break; const cov = Math.min(c.left, amt); if (cov <= 0) continue; int += c.amount > 0 ? cov * c.interest / c.amount : 0; c.left = money(c.left - cov); amt = money(amt - cov); }
         if (ym(p.paidAt) === k) total += int;
       });
@@ -3621,6 +3637,8 @@ const PL = {
     const opts = monthsBack(12);
     $('#plMonth').innerHTML = opts.map(k => `<option value="${k}">${esc(monthLabel(k))}</option>`).join('');
     $('#plMonth').value = opts[0];
+    const sk = new Map(); DB.sales.filter(live).forEach(x => { const k2 = Commissions.sellerKey(x); if (k2 && !sk.has(k2)) sk.set(k2, Commissions.sellerName(x)); });
+    $('#plSeller').innerHTML = '<option value="">Todos</option>' + [...sk].sort((a, b) => a[1].localeCompare(b[1], 'es')).map(([k2, n]) => `<option value="${esc(k2)}">${esc(n)}</option>`).join('');
     PL.render();
     $('#plModal').showModal();
   },
@@ -3629,17 +3647,16 @@ const PL = {
     const row = (label, v, cls = '', note = '') => `<div class="${cls}"><span>${label}${note ? `<small>${note}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${fmtMoney(v)}</b></div>`;
     $('#plWaterfall').innerHTML = `<div class="pl-wf">
       ${row('Venta bruta', p.gross, '', `${fmtNum(p.sales.length)} ventas vigentes (precio de lista)`)}
-      ${row('(−) Descuentos', -p.disc)}
-      ${row('Venta neta', p.net, 'sub')}
-      ${row('(−) COGS (sin bonificaciones)', -p.cogs)}
-      ${row('Utilidad bruta', p.grossProfit, 'sub', p.net > 0 ? `${(p.grossProfit / p.net * 100).toFixed(1)}% de venta neta` : '')}
-      ${row('(−) Trade spend · bonis costo', -p.bonis, '', `Trade spend total ${fmtMoney(p.tradeSpend)} = Desc. ${fmtMoney(p.disc)} (ya restado arriba) + Bonis ${fmtMoney(p.bonis)} · ${(p.tsPct * 100).toFixed(1)}% de venta bruta`)}
-      ${row('(−) Comisiones devengadas', -p.commissions, '', `Solo pedidos entregados y sin saldo (${fmtNum(p.closed.length)}); sin precuentas, reservas, pendientes ni anuladas`)}
+      ${row('(−) Trade spend', -p.tradeSpend, '', `Desc. ${fmtMoney(p.discTS)} + Bonis costo ${fmtMoney(p.bonis)} + Loyalty ${fmtMoney(p.loyalty)} (canjes ${fmtMoney(round2(p.loyalty - p.ptsDisc))} · puntos ${fmtMoney(p.ptsDisc)}) = ${fmtMoney(p.tradeSpend)} · ${(p.tsPct * 100).toFixed(1)}% de venta bruta · descuentos no se restan aparte`)}
+      ${row('Venta después de trade spend', round2(p.gross - p.tradeSpend), 'sub', `Venta neta cobrada ${fmtMoney(p.net)}`)}
+      ${row('(−) COGS (sin bonificaciones ni canjes)', -p.cogs)}
+      ${row('Utilidad bruta', round2(p.gross - p.tradeSpend - p.cogs), 'sub', p.net > 0 ? `${((p.gross - p.tradeSpend - p.cogs) / p.net * 100).toFixed(1)}% de venta neta` : '')}
+      ${row('(−) Comisiones devengadas', -p.commissions, '', `Criterio: pedidos del mes ENTREGADOS (fecha de entrega o estado Entregado/Pagado) y sin saldo · ${fmtNum(p.comSales.length)} pedido(s)${p.seller ? ` · vendedor ${esc(Commissions.sellerName(p.comSales[0] ?? { operatorUserId: p.seller.replace(/^name:/, '') }))}` : ' · todos los vendedores'} · liquidada ${fmtMoney(p.comSettled)} + pendiente ${fmtMoney(round2(p.commissions - p.comSettled))} · sin precuentas, reservas ni anuladas`)}
       ${row('(+) Ingresos por envío', p.shipIn, '', `${fmtNum(p.closed.length)} pedido(s) entregado(s) y cerrado(s)`)}
       ${p.shipOut ? `${row('(−) Costo de envío', -p.shipOut, '', 'Gastos con «envío» o «repartidor» en la nota')}${row('Envío neto', p.shipNet, 'sub')}` : ''}
       ${row('(−) OPEX', -p.opex, '', p.exps.length ? `${fmtNum(p.exps.length)} gasto(s) · ${esc(p.cats.join(', '))} · sin intereses` : 'Sin gastos registrados')}
       ${row('Utilidad operativa', p.op, 'sub', p.net > 0 ? `${(p.op / p.net * 100).toFixed(1)}% de venta neta · margen del negocio` : 'margen del negocio')}
-      ${row('(−) Intereses / Gasto financiero', -p.interest, '', `Intereses pagados registrados en gastos${p.interest ? '' : ' (ninguno este mes)'} · el capital de préstamos va fuera del P&L`)}
+      ${row('(−) Intereses / Gasto financiero', -p.interest, '', `Préstamos: interés de abonos pagados en el mes ${fmtMoney(p.loanInt)} (sin capital ni cuotas pendientes) + otros gastos financieros ${fmtMoney(p.finExp)}`)}
       ${row('Utilidad neta', p.netIncome, 'tot', p.net > 0 ? `${(p.netIncome / p.net * 100).toFixed(1)}% de venta neta · después del costo de fondeo` : 'después del costo de fondeo')}
     </div>`;
     const onlyFuel = p.cats.length === 1 && p.cats[0] === EXP_CATS[0];
@@ -8021,6 +8038,7 @@ $('#expForm').addEventListener('submit', Expenses.save);
 $('#expMonth').addEventListener('change', Expenses.render);
 $('#expList').addEventListener('click', e => { const id = e.target.closest('[data-exp-void]')?.dataset.expVoid; if (id) Expenses.void(id); });
 $('#plMonth').addEventListener('change', PL.render);
+$('#plSeller').addEventListener('change', PL.render);
 $('#shipSave').addEventListener('change', e => Pos.saveShip(e.target.checked));
 $('#pmAdd').addEventListener('click', PayM.add);
 $('#tierCopySave').addEventListener('click', () => TierCopy.save(Object.fromEntries($$('#tierCopyFields [data-tcopy]').map(i => [i.dataset.tcopy, i.value]))));
