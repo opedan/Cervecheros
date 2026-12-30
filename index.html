@@ -1583,6 +1583,21 @@ tr.void td:not(:last-child){text-decoration:line-through}
   </div>
 </dialog>
 
+<dialog class="modal" id="loyAdjModal" aria-labelledby="loyAdjTitle">
+  <form method="dialog" id="loyAdjForm">
+    <div class="modal-head"><h2 id="loyAdjTitle">+ Asignar puntos</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="modal-body">
+      <p class="sync-note" id="loyAdjWho"></p>
+      <div class="pair">
+        <label class="field">Puntos<input name="pts" type="number" inputmode="numeric" min="1" step="1" required></label>
+        <label class="field">Tipo<select name="type"><option>Compensación</option><option>Atención al cliente</option><option>Cortesía</option></select></label>
+      </div>
+      <label class="field">Referencia / Motivo<input name="ref" maxlength="80" required placeholder="Ej. Atención al cliente - pedido #123" autocomplete="off"></label>
+      <p class="sync-note">Entra al saldo hoy y vence a los 90 días (FIFO). No cuenta como compra: no cambia el nivel ni el P&amp;L hasta que se canjee.</p>
+    </div>
+    <div class="modal-foot"><button type="submit" class="btn primary">Asignar puntos</button></div>
+  </form>
+</dialog>
 <dialog class="modal drawer" id="editCustModal" aria-labelledby="editCustTitle">
   <div class="modal-head">
     <h2 id="editCustTitle">Editar cliente</h2>
@@ -2743,6 +2758,12 @@ const Sync = {
             if (!loc || String(v?.updatedAt ?? '') >= String(loc?.updatedAt ?? '')) next.config.tierCopy = v;
             return;
           }
+          if (ck === 'loyaltyAdjustments') {
+            const out = { ...(next.config.loyaltyAdjustments && typeof next.config.loyaltyAdjustments === 'object' ? next.config.loyaltyAdjustments : {}) };
+            Object.entries(v && typeof v === 'object' ? v : {}).forEach(([id, x]) => { if (!out[id] || String(x?.updatedAt ?? '') > String(out[id]?.updatedAt ?? '')) out[id] = x; });
+            next.config.loyaltyAdjustments = out;
+            return;
+          }
           if (ck === 'tierOverrides') {
             const loc = next.config.tierOverrides && typeof next.config.tierOverrides === 'object' ? next.config.tierOverrides : {};
             const rem = v && typeof v === 'object' ? v : {};
@@ -3778,11 +3799,12 @@ const Loyalty = {
       const e = Loyalty.earnOf(s, Loyalty.rate(et)); if (e) ev.push({ type: 'earn', date: ed, pts: e, tier: et, rate: Loyalty.rate(et), ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
       const rd = Loyalty.redeemOf(s); if (rd) ev.push({ type: 'redeem', date: ymd(s.date), pts: rd, ref: Sales.number(s), saleId: s.id, clientTxId: s.clientTxId });
     });
-    ev.sort((a, b) => a.date.localeCompare(b.date) || (a.type === 'earn' ? -1 : 1));
+    Loyalty.adjustments(custId).forEach(a => ev.push({ type: 'adjust', label: a.type || 'Compensación', date: ymd(a.date), pts: Math.round(Number(a.pts) || 0), ref: a.ref || '', clientTxId: a.clientTxId }));
+    ev.sort((a, b) => a.date.localeCompare(b.date) || (a.type === 'redeem' ? 1 : b.type === 'redeem' ? -1 : 0));
     const lots = [];
     const moves = [];
     ev.forEach(x => {
-      if (x.type === 'earn') { lots.push({ date: x.date, exp: addDays(x.date, LOY.days), left: x.pts }); moves.push(x); return; }
+      if (x.type === 'earn' || x.type === 'adjust') { lots.push({ date: x.date, exp: addDays(x.date, LOY.days), left: x.pts }); moves.push(x); return; }
       let need = x.pts;
       lots.filter(l => l.exp > x.date && l.left > 0).forEach(l => { const u = Math.min(l.left, need); l.left -= u; need -= u; });
       moves.push(x);
@@ -3843,7 +3865,41 @@ const Loyalty = {
   },
   nextTier: t => TIER_NAMES[TIER_NAMES.indexOf(t) + 1] || '',
   tierBadge: L => `<span class="badge ${L.tierManual ? 'warn' : ''}" title="${L.tierManual ? `Asignado a mano · automático: ${L.tierAuto}` : `Gasto 90 días ${fmtMoney(L.spend90)}`}">${L.tierMode}</span>`,
-  moveLabel: m => ({ earn: 'Acumulado', redeem: 'Canjeado', expire: 'Vencido' })[m.type],
+  moveLabel: m => (m.type === 'adjust' ? m.label : ({ earn: 'Acumulado', redeem: 'Canjeado', expire: 'Vencido' })[m.type]),
+  sign: m => (m.type === 'earn' || m.type === 'adjust' ? '+' : '−'),
+  // Puntos manuales (compensación / SAC): DB.config.loyaltyAdjustments = { [id]: {...} } (fila «loyalty_adjustments» de la hoja config); no es compra ni gasto
+  adjustments: custId => Object.values(DB.config.loyaltyAdjustments && typeof DB.config.loyaltyAdjustments === 'object' ? DB.config.loyaltyAdjustments : {}).filter(a => a && a.customerId === custId && !a.voided && Number(a.pts) > 0),
+  adjCust: null,
+  openAdjust(custId) {
+    if (!guard('edit_config')) return;
+    const c = DB.customers.find(x => x.id === custId);
+    if (!c) return;
+    Loyalty.adjCust = custId;
+    $('#loyAdjForm').reset();
+    $('#loyAdjWho').textContent = `${c.name || c.phone} · saldo actual ${fmtNum(Loyalty.ledger(custId).active)} pts`;
+    $('#loyAdjModal').showModal();
+    $('#loyAdjForm').elements.pts.focus();
+  },
+  saveAdjust(e) {
+    e.preventDefault();
+    if (!guard('edit_config')) return;
+    const f = e.target.elements, pts = Number(f.pts.value), ref = f.ref.value.trim(), custId = Loyalty.adjCust;
+    if (!Number.isInteger(pts) || pts <= 0) { f.pts.focus(); return toast('Puntos: entero positivo', 'error'); }
+    if (!ref) { f.ref.focus(); return toast('La referencia / motivo es obligatoria', 'error'); }
+    const now = new Date().toISOString();
+    const a = { id: uid(), customerId: custId, pts, type: f.type.value, ref, date: today(), createdAt: now, updatedAt: now, clientTxId: uid(), ...actor() };
+    if (!commitState({
+      action: 'edit_config',
+      patch: () => { DB.config.loyaltyAdjustments = { ...(DB.config.loyaltyAdjustments && typeof DB.config.loyaltyAdjustments === 'object' ? DB.config.loyaltyAdjustments : {}), [a.id]: a }; },
+      audit: [audit('customers', custId, 'loyalty_adjust', `+${pts} pts · ${a.type} · ${ref}`)],
+      sync: [['save', 'config', 'config']],
+      affected: ['pos', 'customers']
+    })) return;
+    $('#loyAdjModal').close();
+    toast(`+${fmtNum(pts)} pts asignados`);
+    if (typeof Customers !== 'undefined' && Customers.render) Customers.render();
+    if ($('#docPreview').open && Preview.ctx?.custId === custId) Loyalty.open(custId);
+  },
   // ----- Tarjeta (HTML para PDF y canvas para imagen) -----
   data(custId) {
     const c = DB.customers.find(x => x.id === custId);
@@ -3889,7 +3945,7 @@ const Loyalty = {
       <div class="loy-tiers"><b>Beneficios por nivel</b>${TIER_NAMES.map(n => `<div class="${n === L.tier ? 'on' : ''}" style="--tc:${TIER_COLORS[n][0]};--tl:${TIER_COLORS[n][1]}55"><span>${n === L.tier ? '● ' : ''}${n}</span><em>${esc(TierCopy.perk(n))}</em></div>`).join('')}</div>
       <div class="loy-foot">Corte ${esc(fmtDate(today()))} · puntos en pedidos entregados y pagados · vencen a los ${LOY.days} días (se usan primero los más antiguos) · canje en factura desde ${fmtNum(LOY.min)} pts.</div>
     </div>
-    <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Ref.</th><th class="n">Pts</th></tr></thead><tbody>${L.moves.slice(0, 12).map(m => `<tr><td>${esc(fmtDate(m.date))}</td><td>${Loyalty.moveLabel(m)}</td><td>${esc(m.ref || '')}</td><td class="n">${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</td></tr>`).join('') || '<tr><td colspan="4">Sin movimientos todavía.</td></tr>'}</tbody></table>
+    <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Ref.</th><th class="n">Pts</th></tr></thead><tbody>${L.moves.slice(0, 12).map(m => `<tr><td>${esc(fmtDate(m.date))}</td><td>${Loyalty.moveLabel(m)}</td><td>${esc(m.ref || '')}</td><td class="n">${Loyalty.sign(m)}${fmtNum(m.pts)}</td></tr>`).join('') || '<tr><td colspan="4">Sin movimientos todavía.</td></tr>'}</tbody></table>
     </div>`;
   },
   canvas(custId) {
@@ -3897,7 +3953,9 @@ const Loyalty = {
     const { c, L } = d;
     const [c1, c2] = TIER_COLORS[L.tier] ?? ['#414435', '#d4a84b'];
     const ti = TIER_NAMES.indexOf(L.tier);
-    const W = 720, H = 1480, k = document.createElement('canvas');
+    const last = L.moves.slice(0, 5), RH = 58;
+    const fy0 = 860 + (L.soon ? 94 : 10) + 50 + 4 * 74 + 30, my = fy0 + 190;
+    const W = 720, H = my + 64 + Math.max(1, last.length) * RH + 70, k = document.createElement('canvas');
     k.width = W; k.height = H;
     const x = k.getContext('2d');
     const font = (w, sz) => `${w} ${sz}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
@@ -3939,6 +3997,20 @@ const Loyalty = {
     x.strokeStyle = '#ddd'; x.setLineDash([8, 8]); x.beginPath(); x.moveTo(80, fy); x.lineTo(W - 80, fy); x.stroke(); x.setLineDash([]);
     x.fillStyle = '#666'; x.font = font(500, 20);
     [`Puntos en pedidos entregados y pagados · corte ${fmtDate(today())}.`, `Vencen a los ${LOY.days} días (se usan primero los más antiguos).`, `Canje en factura desde ${fmtNum(LOY.min)} pts.`].forEach((t, i) => x.fillText(t, 80, fy + 40 + i * 32));
+    // Últimos movimientos: Fecha | Movimiento | Referencia | Puntos
+    x.fillStyle = '#111'; x.font = font(800, 26); x.fillText('Últimos movimientos', 80, my);
+    const cx = [80, 168, 360, W - 80], hy = my + 44;
+    rr(68, hy - 28, W - 136, 40, 10); x.fillStyle = '#f6f6f3'; x.fill();
+    x.fillStyle = '#666'; x.font = font(800, 16); ['FECHA', 'MOVIMIENTO', 'REFERENCIA'].forEach((t, i) => x.fillText(t, cx[i], hy)); x.fillText('PUNTOS', cx[3] - x.measureText('PUNTOS').width, hy);
+    if (!last.length) { x.fillStyle = '#888'; x.font = font(500, 20); x.fillText('Sin movimientos todavía.', 80, hy + RH); }
+    last.forEach((m, i) => {
+      const Y = hy + (i + 1) * RH, pos = Loyalty.sign(m) === '+';
+      x.fillStyle = '#444'; x.font = font(600, 20); x.fillText(fmtDate(m.date).slice(0, 5), cx[0], Y);
+      x.fillStyle = '#111'; fit(Loyalty.moveLabel(m), cx[2] - cx[1] - 14, 20, 700); x.fillText(Loyalty.moveLabel(m), cx[1], Y);
+      x.fillStyle = '#555'; x.font = font(500, 19); let rt = String(m.ref || '—'); const rw = cx[3] - cx[2] - 100; if (x.measureText(rt).width > rw) { while (rt.length > 1 && x.measureText(`${rt}…`).width > rw) rt = rt.slice(0, -1); rt = `${rt.trimEnd()}…`; } x.fillText(rt, cx[2], Y);
+      const pt = `${Loyalty.sign(m)}${fmtNum(m.pts)}`; x.fillStyle = pos ? '#15803d' : '#b42318'; x.font = font(900, 22); x.fillText(pt, cx[3] - x.measureText(pt).width, Y);
+      if (i < last.length - 1) { x.strokeStyle = '#eee'; x.lineWidth = 1; x.beginPath(); x.moveTo(80, Y + 20); x.lineTo(W - 80, Y + 20); x.stroke(); }
+    });
     return k;
   },
   async shareImage(custId) {
@@ -3962,7 +4034,7 @@ const Loyalty = {
   open(custId) {
     const d = Loyalty.data(custId);
     if (!d) return toast('Esta venta no tiene cliente registrado', 'error');
-    Preview.open({ title: `Puntos · ${d.c.name || d.c.phone}`, html: Loyalty.html(custId), wa: () => openWa(waLink(d.c.phone || '', Loyalty.text(custId))), share: () => Loyalty.shareImage(custId) });
+    Preview.open({ custId, title: `Puntos · ${d.c.name || d.c.phone}`, html: (can('edit_config') ? `<div class="no-print btn-row" style="justify-content:flex-end;margin-bottom:8px"><button type="button" class="btn sm" data-loy-adj="${esc(custId)}">+ Asignar puntos (Compensación / SAC)</button></div>` : '') + Loyalty.html(custId), wa: () => openWa(waLink(d.c.phone || '', Loyalty.text(custId))), share: () => Loyalty.shareImage(custId) });
     $('#docPreviewShare').textContent = 'Compartir imagen';
     $('#docPreviewPrint').textContent = 'PDF';
   }
@@ -7543,11 +7615,11 @@ const Customers = {
   loyalty(c) {
     const L = Loyalty.ledger(c.id);
     const cat = Loyalty.catalog();
-    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel <span class="badge" style="background:${TIER_COLORS[L.tier]?.[0]};color:#fff">${esc(L.tier)}</span> ${Loyalty.tierBadge(L)} <small>${L.rate} pts/$1</small></strong><button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></div>
+    return `<section class="loy-box"><div class="loy-row"><strong>Puntos · nivel <span class="badge" style="background:${TIER_COLORS[L.tier]?.[0]};color:#fff">${esc(L.tier)}</span> ${Loyalty.tierBadge(L)} <small>${L.rate} pts/$1</small></strong><span><button type="button" class="btn sm" data-loy-adj="${esc(c.id)}">+ Asignar puntos</button> <button type="button" class="btn sm primary" data-loy-card>Compartir tarjeta</button></span></div>
       <div class="loy-kpis"><div><span>Activos (FIFO)</span><b>${fmtNum(L.active)}</b></div><div><span>Valor</span><b>${fmtMoney(L.value)}</b></div>${L.soon ? `<div class="warn"><span>Por vencer</span><b>${fmtNum(L.soon)}</b></div>` : `<div><span>Gasto 90 d</span><b>${fmtMoney(L.spend90)}</b></div>`}</div>
       <small class="sync-note">Nivel automático por gasto en 90 días: Bronce &lt; $100 · Plata $100 · Oro $150 · Diamante $200${L.tierManual ? ` · asignado a mano (automático: ${esc(L.tierAuto)})` : ''}</small>
       ${cat.length ? `<details><summary>Catálogo de canje (${fmtNum(cat.length)})</summary>${cat.map(x => `<div class="loy-row"><span>${esc(x.p.name)} <small>${esc(x.p.sku)}</small></span><small>${fmtNum(x.pts)} pts</small><button type="button" class="btn sm" data-loy-redeem="${esc(x.p.id)}"${x.pts > L.active || x.p.stockUnits < 1 ? ' disabled' : ''}>Canjear</button></div>`).join('')}</details>` : '<small class="sync-note">Sin premios en el catálogo. Configúralos en Promos de cada producto.</small>'}
-      <details><summary>Movimientos (${fmtNum(L.moves.length)})</summary>${L.moves.slice(0, 30).map(m => `<div class="loy-row"><small>${esc(fmtDate(m.date))}</small><span>${Loyalty.moveLabel(m)} · ${esc(m.ref || '')}</span><b>${m.type === 'earn' ? '+' : '−'}${fmtNum(m.pts)}</b></div>`).join('') || '<small>Sin movimientos.</small>'}</details>
+      <details><summary>Movimientos (${fmtNum(L.moves.length)})</summary>${L.moves.slice(0, 30).map(m => `<div class="loy-row"><small>${esc(fmtDate(m.date))}</small><span>${Loyalty.moveLabel(m)} · ${esc(m.ref || '')}</span><b>${Loyalty.sign(m)}${fmtNum(m.pts)}</b></div>`).join('') || '<small>Sin movimientos.</small>'}</details>
     </section>`;
   },
   edit(id) {
@@ -8165,6 +8237,8 @@ $('#menuNone').addEventListener('click', () => { MenuGen.sel.clear(); MenuGen.li
 $('#menuPng').addEventListener('click', MenuGen.png);
 $('#menuPdf').addEventListener('click', MenuGen.pdf);
 $('#invCount').addEventListener('click', CountSheet.send);
+$('#loyAdjForm').addEventListener('submit', Loyalty.saveAdjust);
+document.addEventListener('click', e => { const a = e.target.closest('[data-loy-adj]'); if (!a) return; e.preventDefault(); e.stopPropagation(); Loyalty.openAdjust(a.dataset.loyAdj); }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-loy-open]'); if (!b) return; e.preventDefault(); e.stopPropagation(); Loyalty.open(b.dataset.loyOpen); }, true);
 $('#invConcile').addEventListener('click', Concile.open);
 $('#concParse').addEventListener('click', Concile.parse);
